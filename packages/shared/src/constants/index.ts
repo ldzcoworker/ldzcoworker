@@ -1,0 +1,114 @@
+// =============================================================================
+// Application Constants
+// =============================================================================
+
+/**
+ * API version prefix
+ */
+export const API_VERSION = 'v1';
+export const API_PREFIX = `/api/${API_VERSION}`;
+
+/**
+ * Queue names for BullMQ
+ */
+export const QUEUES = {
+  ORCHESTRATION: 'orchestration',
+  AGENT_EXECUTION: 'agent-execution',
+  TOOL_EXECUTION: 'tool-execution',
+  REVIEW: 'review',
+  NOTIFICATIONS: 'notifications',
+} as const;
+
+/**
+ * Memory scopes
+ */
+export const MEMORY_SCOPES = {
+  EMPLOYEE: 'employee',
+  DEPARTMENT: 'department',
+  PROJECT: 'project',
+  COMPANY: 'company',
+  TASK: 'task',
+} as const;
+
+/**
+ * Default configuration values
+ */
+export const DEFAULTS = {
+  MAX_TASK_ATTEMPTS: 2,
+  WORKER_CONCURRENCY: 5,
+  LOCK_DURATION_MS: 30000,
+  ACCESS_TOKEN_EXPIRES_IN: '15m',
+  REFRESH_TOKEN_EXPIRES_IN: '7d',
+  LOG_LEVEL: 'info',
+} as const;
+
+/**
+ * Error codes
+ */
+export const ERROR_CODES = {
+  // Authentication errors
+  INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
+  TOKEN_EXPIRED: 'TOKEN_EXPIRED',
+  TOKEN_INVALID: 'TOKEN_INVALID',
+  UNAUTHORIZED: 'UNAUTHORIZED',
+  FORBIDDEN: 'FORBIDDEN',
+
+  // Validation errors
+  VALIDATION_ERROR: 'VALIDATION_ERROR',
+  INVALID_INPUT: 'INVALID_INPUT',
+
+  // Resource errors
+  NOT_FOUND: 'NOT_FOUND',
+  ALREADY_EXISTS: 'ALREADY_EXISTS',
+  CONFLICT: 'CONFLICT',
+
+  // Task errors
+  INVALID_STATE_TRANSITION: 'INVALID_STATE_TRANSITION',
+  DEPENDENCY_NOT_MET: 'DEPENDENCY_NOT_MET',
+  CYCLIC_DEPENDENCY: 'CYCLIC_DEPENDENCY',
+
+  // Execution errors
+  EXECUTION_FAILED: 'EXECUTION_FAILED',
+  EXECUTION_TIMEOUT: 'EXECUTION_TIMEOUT',
+  EXECUTION_CANCELLED: 'EXECUTION_CANCELLED',
+  BUDGET_EXCEEDED: 'BUDGET_EXCEEDED',
+
+  // Infrastructure errors
+  DATABASE_ERROR: 'DATABASE_ERROR',
+  REDIS_ERROR: 'REDIS_ERROR',
+  STORAGE_ERROR: 'STORAGE_ERROR',
+  LLM_PROVIDER_ERROR: 'LLM_PROVIDER_ERROR',
+
+  // General errors
+  INTERNAL_ERROR: 'INTERNAL_ERROR',
+  RATE_LIMITED: 'RATE_LIMITED',
+} as const;
+
+/**
+ * HTTP status codes mapped to error codes
+ */
+export const ERROR_STATUS_MAP: Record<string, number> = {
+  [ERROR_CODES.INVALID_CREDENTIALS]: 401,
+  [ERROR_CODES.TOKEN_EXPIRED]: 401,
+  [ERROR_CODES.TOKEN_INVALID]: 401,
+  [ERROR_CODES.UNAUTHORIZED]: 401,
+  [ERROR_CODES.FORBIDDEN]: 403,
+  [ERROR_CODES.VALIDATION_ERROR]: 400,
+  [ERROR_CODES.INVALID_INPUT]: 400,
+  [ERROR_CODES.NOT_FOUND]: 404,
+  [ERROR_CODES.ALREADY_EXISTS]: 409,
+  [ERROR_CODES.CONFLICT]: 409,
+  [ERROR_CODES.INVALID_STATE_TRANSITION]: 400,
+  [ERROR_CODES.DEPENDENCY_NOT_MET]: 400,
+  [ERROR_CODES.CYCLIC_DEPENDENCY]: 400,
+  [ERROR_CODES.EXECUTION_FAILED]: 500,
+  [ERROR_CODES.EXECUTION_TIMEOUT]: 504,
+  [ERROR_CODES.EXECUTION_CANCELLED]: 499,
+  [ERROR_CODES.BUDGET_EXCEEDED]: 402,
+  [ERROR_CODES.DATABASE_ERROR]: 503,
+  [ERROR_CODES.REDIS_ERROR]: 503,
+  [ERROR_CODES.STORAGE_ERROR]: 503,
+  [ERROR_CODES.LLM_PROVIDER_ERROR]: 502,
+  [ERROR_CODES.INTERNAL_ERROR]: 500,
+  [ERROR_CODES.RATE_LIMITED]: 429,
+};

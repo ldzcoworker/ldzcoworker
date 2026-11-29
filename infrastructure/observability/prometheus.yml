@@ -1,0 +1,24 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    deployment: ai-coworker
+
+rule_files:
+  - alerts.yml
+
+# The API and every worker expose metrics independently. Scrape each process;
+# scraping one API instance does not cover other instances.
+scrape_configs:
+  - job_name: ai-coworker-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['api:3000']
+    # When METRICS_TOKEN is configured, use a bearer_token_file that matches it.
+    # bearer_token_file: /etc/ai-coworker/metrics-token
+
+  - job_name: ai-coworker-worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['worker-1:9464', 'worker-2:9464']
+    # bearer_token_file: /etc/ai-coworker/metrics-token

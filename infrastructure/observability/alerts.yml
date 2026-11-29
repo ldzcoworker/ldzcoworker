@@ -1,0 +1,172 @@
+groups:
+  - name: ai-coworker-availability
+    rules:
+      - alert: ApiReadinessFailing
+        expr: up{job="ai-coworker-api"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "AI Coworker API is not scrapeable / not ready"
+          description: "Check API logs and /health/ready. Redis or MongoDB may be unavailable."
+      - alert: ApiReadinessNotReady
+        expr: ai_coworker_http_requests_total{route="/health/ready",status="503"} > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "API readiness endpoint returned 503"
+
+  - name: ai-coworker-workers
+    rules:
+      - alert: WorkerMetricsMissing
+        expr: up{job="ai-coworker-worker"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "A worker process is not exposing metrics"
+      - alert: WorkerHeartbeatStale
+        expr: ai_coworker_worker_heartbeat_age_seconds > 30
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Worker heartbeat is stale (default threshold 30 s)"
+          description: "Confirm the process is alive; do not edit execution generations."
+      - alert: WorkerNotReady
+        expr: ai_coworker_worker_ready == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Worker reports not ready"
+
+  - name: ai-coworker-queue
+    rules:
+      - alert: QueueBacklogGrowing
+        expr: sum(ai_coworker_queue_jobs{state="waiting"}) > 50
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Agent execution queue backlog is above the initial default (50)"
+          description: "Check worker health and provider latency; threshold is an initial default."
+      - alert: QueueFailedJobs
+        expr: sum(ai_coworker_queue_jobs{state="failed"}) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Failed BullMQ jobs are accumulating"
+
+  - name: ai-coworker-execution
+    rules:
+      - alert: TaskFailureRateHigh
+        expr: |
+          sum(rate(ai_coworker_task_executions_total{status="failed"}[10m]))
+          /
+          clamp_min(sum(rate(ai_coworker_task_executions_total[10m])), 0.01)
+          > 0.2
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Task failure ratio above the initial default (20 %)"
+      - alert: ProviderFailureRateHigh
+        expr: |
+          sum(rate(ai_coworker_provider_failures_total[10m]))
+          /
+          clamp_min(sum(rate(ai_coworker_provider_call_duration_seconds_count[10m])), 0.01)
+          > 0.2
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Provider failure ratio above the initial default (20 %)"
+
+  - name: ai-coworker-reliability
+    rules:
+      - alert: RecoveryFailures
+        expr: increase(ai_coworker_recovery_failures_total[15m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Recovery cycle recorded failures"
+          description: "Inspect recovery logs; never reset execution generations manually."
+      - alert: UncertainToolOutcomes
+        expr: increase(ai_coworker_uncertain_receipts_total[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Tool executions became uncertain and need reconciliation"
+      - alert: FencingConflicts
+        expr: increase(ai_coworker_execution_fencing_events_total[10m]) > 3
+        labels: { severity: warning }
+        annotations:
+          summary: "Repeated execution fencing conflicts"
+          description: "Check for duplicate workers or stale ownership; do not force execution."
+
+  - name: ai-coworker-security
+    rules:
+      - alert: RateLimitSpike
+        expr: sum(rate(ai_coworker_rate_limit_rejections_total[5m])) > 5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Elevated rate-limit rejections (initial default > 5/s)"
+      - alert: LimiterUnavailable
+        expr: increase(ai_coworker_rate_limiter_unavailable_total[5m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Redis limiter was unavailable; fail-closed endpoints returned 503"
+
+  - name: ai-coworker-dependencies
+    rules:
+      - alert: ApiDependencyErrors
+        expr: ai_coworker_http_errors_total{status=~"5..",route="/health/ready"} > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Readiness reported dependency errors"
+
+  - name: ai-coworker-reliability
+    rules:
+      - alert: RecoveryBacklogGrowing
+        expr: increase(ai_coworker_recovery_decisions_total[15m]) > 0 and increase(ai_coworker_recovery_convergence_seconds_count[15m]) == 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Recovery is deciding but not converging"
+          description: "Check checkpoint adoptability, unresolved receipts and budget leases."
+      - alert: StaleRunningTasks
+        expr: increase(ai_coworker_task_executions_total{status="completed"}[30m]) == 0
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "No task completions for 30 minutes"
+          description: "Verify workers are consuming and recovery workers are alive."
+      - alert: RepeatedCheckpointConflicts
+        expr: rate(ai_coworker_checkpoint_commits_total{result="conflict"}[10m]) > 0.2
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Checkpoint version conflicts are frequent"
+          description: "Two attempts may be writing for the same task; check fencing and recovery."
+      - alert: ExcessiveBudgetUncertainty
+        expr: rate(ai_coworker_uncertain_provider_outcomes_total[30m]) > 0.05
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "Provider usage is frequently unknown"
+          description: "Conservative accounting is absorbing unmeasured usage; inspect provider responses."
+      - alert: HighRetryExhaustion
+        expr: increase(ai_coworker_retry_exhaustions_total[15m]) > 10
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Retry policies are exhausting"
+          description: "Provider instability or too small a retry budget."
+      - alert: UnresolvedToolReceipts
+        expr: increase(ai_coworker_uncertain_tool_outcomes_total[1h]) > 0
+        for: 1h
+        labels: { severity: critical }
+        annotations:
+          summary: "Uncertain external tool outcomes require reconciliation"
+          description: "Never auto-retry; reconcile via the operations API before requeueing."
+      - alert: QueueProcessingStalled
+        expr: ai_coworker_queue_jobs{state="waiting"} > 0 and increase(ai_coworker_jobs_processed_total[10m]) == 0
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Queue has waiting jobs but no completions"
+          description: "Check Redis, worker processes and worker heartbeats."

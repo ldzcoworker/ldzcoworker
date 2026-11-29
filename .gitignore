@@ -1,0 +1,47 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+build/
+*.tsbuildinfo
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Testing
+coverage/
+
+# Temporary files
+tmp/
+temp/
+.cache/
+
+# Secrets and credentials
+*.pem
+*.key
+secrets/
+
+# Local tooling and E2E artifacts
+.tools/
+.e2e/
+test-results/
+playwright-report/
