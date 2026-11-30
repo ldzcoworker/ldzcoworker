@@ -65,7 +65,7 @@ Status column: `OPEN` (not started), `BLOCKED` (dependency/decision), `DEFERRED`
 | PRV-01 | `ModelProfile` + static fallback | M | — | **DONE (5.1)** | global registry, explicit unknown, registry/static/mixed provenance |
 | PRV-02 | Provider resolver (per-execution credentials, cache invalidation) | H | PRV-01 | **FOUNDATION (5.1)** | deterministic selection + fingerprint/TTL cache; fallback in PRV-03 |
 | PRV-03 | Fallback chain (retryable only) + record provider used | H | PRV-02 | Code reliability COMPLETE ([B.4 sign-off](p29-5-2-prv03-reliability-signoff.md)). Production activation BLOCKED. | Approved v2 advances only after confirmed metered 429 with matching durable proof. Earlier B.3a pending status is historical. |
-| PRV-04 | Circuit breaker + provider health | M | PRV-03 | INTERNAL PRIMITIVES COMPLETE ([5.3b report](p29-5-3b-implementation-report.md)) | Runtime admission, authoritative revision, metrics and final reliability verification pending |
+| PRV-04 | Circuit breaker + provider health | M | PRV-03 | INTERNAL PRIMITIVES COMPLETE ([5.3b report](p29-5-3b-implementation-report.md)) | Authoritative revision writers and binding complete ([5.3c.1 revision report](p29-5-3c-1-implementation-report.md)). Validate external writers before rollout. Passive metrics, isolated v2 admission and final reliability verification pending |
 
 ### Tool platform
 
@@ -230,3 +230,7 @@ The internal v2 composition supports immediate ordered advance after authenticat
 Close the B.3c crash-verification and PRV-03 code reliability items. Keep producer/consumer isolation, mixed-version rollback, staging validation and investigation of intermittent Redis security-channel timing open. The B.4 run observed no security-channel failure. Provider health routing and circuit breakers remain future work. See the [PRV-03 reliability sign-off](p29-5-2-prv03-reliability-signoff.md).
 
 Open follow-ups remain separately tracked: production queue isolation, mixed-version consumer safety, rollback validation, staging validation, Redis security-channel root cause, and ModelProfile validation/error-classification hardening.
+
+## PRV-04 after P29-5.3c.2
+
+Passive observation and aggregate metrics are complete in explicit pinned v2. Admission, full crash regression, external writer verification and staging remain open. Production ledger default remains disabled. See the [verification report](p29-5-3c-2-implementation-report.md).

@@ -21,6 +21,7 @@ export interface LLMProviderConfig {
   timeoutMs?: number;
   maxRetries?: number;
   refuseRedirects?: boolean;
+  passiveAttempt?: import('../core/passive-provider-observer.js').PassiveAttempt;
 }
 
 /**
@@ -28,6 +29,7 @@ export interface LLMProviderConfig {
  * All adapters (DeepSeek, Qwen, OpenAI, OpenAI-compatible) implement this.
  */
 export interface ILLMProvider {
+  readonly binding?: import('@ai-coworker/shared').ProviderConfigBinding;
   /** Unique provider identifier */
   readonly providerId: string;
 

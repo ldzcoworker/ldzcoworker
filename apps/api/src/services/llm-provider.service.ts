@@ -2,6 +2,7 @@
 // LLM Provider Configuration Service — Encrypted Credentials
 // =============================================================================
 
+import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import type {
   SafeLLMProviderConfig,
@@ -12,6 +13,7 @@ import { ERROR_CODES } from '@ai-coworker/shared';
 import { AppError } from '../middleware/error-handler.js';
 import {
   LLMProviderConfigModel,
+  isProviderConfigRevision,
   encryptApiKey,
   decryptApiKey,
   OrgMembershipModel,
@@ -83,6 +85,7 @@ export async function createProviderConfig(
     providerType: input.providerType,
     displayName: input.displayName.trim(),
     apiKeyEncrypted,
+    configRevision: randomUUID(),
     baseUrl: input.baseUrl,
     defaultModel: input.defaultModel,
     isActive: true,
@@ -151,27 +154,30 @@ export async function updateProviderConfig(
     throw new AppError(ERROR_CODES.VALIDATION_ERROR, 'Invalid provider config ID');
   }
 
-  const config = await LLMProviderConfigModel.findOne({
-    _id: configId,
-    organizationId: orgId,
-  });
+  const identity = { _id: configId, organizationId: orgId };
+  const previous = await LLMProviderConfigModel.findOne(identity).select('_id +configRevision').lean();
+  if (!previous) throw new AppError(ERROR_CODES.NOT_FOUND, 'Provider configuration not found');
+  const missing = !Object.hasOwn(previous, 'configRevision');
+  if (!missing && !isProviderConfigRevision(previous.configRevision))
+    throw new AppError(ERROR_CODES.CONFLICT, 'Invalid stored configuration revision');
 
-  if (!config) {
-    throw new AppError(ERROR_CODES.NOT_FOUND, 'Provider configuration not found');
+  const set: Partial<Pick<ILLMProviderConfigDocument, 'configRevision' | 'displayName' |
+    'baseUrl' | 'defaultModel' | 'isActive' | 'apiKeyEncrypted'>> = { configRevision: randomUUID() };
+  const unset: { baseUrl?: 1; defaultModel?: 1 } = {};
+  if (input.displayName !== undefined) set.displayName = input.displayName.trim();
+  if (input.isActive !== undefined) set.isActive = input.isActive;
+  for (const field of ['baseUrl', 'defaultModel'] as const) {
+    if (input[field] === null) unset[field] = 1;
+    else if (input[field] !== undefined) set[field] = input[field];
   }
+  if (input.apiKey !== undefined) set.apiKeyEncrypted = encryptApiKey(input.apiKey);
 
-  if (input.displayName !== undefined) config.displayName = input.displayName.trim();
-  if (input.baseUrl !== undefined) config.baseUrl = input.baseUrl ?? undefined;
-  if (input.defaultModel !== undefined) config.defaultModel = input.defaultModel ?? undefined;
-  if (input.isActive !== undefined) config.isActive = input.isActive;
-
-  // Re-encrypt if new API key provided
-  if (input.apiKey !== undefined) {
-    config.apiKeyEncrypted = encryptApiKey(input.apiKey);
-    logger.info({ configId, orgId }, 'API key re-encrypted');
-  }
-
-  await config.save();
+  const config = await LLMProviderConfigModel.findOneAndUpdate(
+    { ...identity, configRevision: missing ? { $exists: false } : previous.configRevision },
+    { $set: set, $unset: unset },
+    { new: true, runValidators: true }
+  );
+  if (!config) throw new AppError(ERROR_CODES.CONFLICT, 'Provider configuration changed concurrently');
 
   logger.info({ configId, orgId, userId }, 'LLM provider config updated');
 

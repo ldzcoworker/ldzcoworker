@@ -352,3 +352,11 @@ Existing pinned single-provider tasks keep their protocol and the default host h
 ## PRV-03 Gate B.4 • 29 November 2026
 
 ADR-012 evidence update. The compiled direct RuntimeManager harness verified authoritative checkpoint adoption, post-response ownership fencing and the three-attempt ceiling across legitimate generations. The ceiling case rejected the fourth eligible candidate before reservation and recorded zero fourth POSTs. Production BullMQ consumption and mixed-version rollback remain separate activation decisions. See the [PRV-03 reliability sign-off](p29-5-2-prv03-reliability-signoff.md).
+
+## Provider config revision and exact adapter binding (5.3c.1)
+
+The API creates a random UUID v4 with each accepted config image. Updates compare the observed revision in a single tenant-scoped write. Missing legacy revisions can be initialized conditionally. Workers bind adapter identity from the same lean image used for credentials. The credential cache retains its private fingerprint. No change to execution pins, ordinals, accounting, provider selection or health admission. See [5.3c.1 revision report](p29-5-3c-1-implementation-report.md) and the [migration contract](p29-5-3c-1-migration-and-rollback.md).
+
+## Passive health observation in pinned v2
+
+Bind observation to the selected adapter image, establish provenance at actual transport, and publish only after the existing ownership check. A bounded process-local recorder has no admission or accounting authority. Future enforcement starts fresh. See the [passive observation contract](p29-5-3c-2-passive-observation-contract.md).

@@ -359,4 +359,8 @@ Internal v2 execution integrates ordered fallback into AgentLoop's existing retr
 
 ## PRV-03 Gate B.4 • 29 November 2026
 
-Gate B.4 closes the PRV-03 code reliability milestone. The final regression passed 1,118 historical plus 22 distinct B.3c cases, including the compiled crash and live-race matrix. Production activation remains blocked pending queue isolation, mixed-version and rollback validation, and staging evidence. At the B.4 checkpoint P29-5.3 had not started. PRV-04 internal process-local primitives are complete ([5.3b report](p29-5-3b-implementation-report.md)). Runtime integration awaits revision and writer approval. An ambiguous 503 stops v2 progression. See the [PRV-03 reliability sign-off](p29-5-2-prv03-reliability-signoff.md).
+Gate B.4 closes the PRV-03 code reliability milestone. The final regression passed 1,118 historical plus 22 distinct B.3c cases, including the compiled crash and live-race matrix. Production activation remains blocked pending queue isolation, mixed-version and rollback validation, and staging evidence. At the B.4 checkpoint P29-5.3 had not started. PRV-04 internal process-local primitives are complete ([5.3b report](p29-5-3b-implementation-report.md)). 5.3c.1 establishes atomic configuration revisions and exact adapter snapshot binding ([5.3c.1 revision report](p29-5-3c-1-implementation-report.md)). Writer-first rollout verification remains outstanding. The next gates are 5.3c.2 passive observation, 5.3c.3 isolated v2 enforcement and 5.3d reliability verification. An ambiguous 503 stops v2 progression. See the [PRV-03 reliability sign-off](p29-5-2-prv03-reliability-signoff.md).
+
+## P29-5.3c.2 checkpoint
+
+Explicit pinned v2 passive observation is complete for the tested composition. The next review covers pre-reservation admission. Full reliability verification remains scheduled for 5.3d. See the [implementation report](p29-5-3c-2-implementation-report.md).

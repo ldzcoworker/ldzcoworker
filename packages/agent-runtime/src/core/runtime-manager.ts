@@ -61,7 +61,7 @@ export interface RuntimeManagerDeps {
    */
   checkpoints?: RuntimeCheckpointPort;
   /** Creates a provider adapter. Injected so tests can supply fakes. */
-  createProvider: (providerType: LLMProviderType, config: LLMProviderConfig) => ILLMProvider;
+  createProvider: (providerType: LLMProviderType, config: LLMProviderConfig, binding?: import('@ai-coworker/shared').ProviderConfigBinding) => ILLMProvider;
   /** Registered tool definitions exposed to the model (empty in Phase 2.5). */
   tools?: ToolDefinition[];
   executor?: IToolExecutor;
@@ -337,7 +337,8 @@ export class AgentRuntimeManager {
 
       const credentials = fallback ? null : await this.deps.ports.providers.resolve(
         organizationId,
-        employee.providerType
+        employee.providerType,
+        employee.modelName
       );
       if (!fallback && !credentials) {
         await this.deps.ports.tasks.markFailed(
@@ -932,7 +933,7 @@ export class AgentRuntimeManager {
           apiKey: credentials.apiKey,
           ...(credentials.baseUrl ? { baseUrl: credentials.baseUrl } : {}),
           defaultModel: employee.modelName,
-        });
+        }, credentials.binding);
 
         const visibleTools = (this.deps.tools ?? []).filter((t) =>
           employee.allowedTools.includes(t.name)

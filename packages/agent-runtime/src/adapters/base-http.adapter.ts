@@ -87,6 +87,7 @@ export abstract class BaseHttpAdapter implements ILLMProvider {
   protected readonly defaultModel: string;
   protected readonly timeoutMs: number;
   protected readonly maxRetries: number;
+  private readonly observation?: LLMProviderConfig['passiveAttempt'];
 
   constructor(config: LLMProviderConfig, defaultBaseUrl: string, defaultModel: string) {
     this.apiKey = config.apiKey;
@@ -95,6 +96,7 @@ export abstract class BaseHttpAdapter implements ILLMProvider {
     this.defaultModel = config.defaultModel || defaultModel;
     this.timeoutMs = config.timeoutMs ?? 60_000;
     this.maxRetries = config.maxRetries ?? 2;
+    this.observation = config.passiveAttempt;
   }
 
   /**
@@ -189,6 +191,9 @@ export abstract class BaseHttpAdapter implements ILLMProvider {
     let lastError: Error | undefined;
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      let invoked = false;
+      let received = false;
+      let timedOut: AbortSignal | undefined;
       try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
@@ -198,7 +203,8 @@ export abstract class BaseHttpAdapter implements ILLMProvider {
           ? AbortSignal.any([controller.signal, signal])
           : controller.signal;
 
-        const response = await fetch(url, {
+        timedOut = controller.signal;
+        const pending = fetch(url, {
           method: 'POST',
           ...(this.refuseRedirects && { redirect: 'error' as const }),
           headers: this.getHeaders(),
@@ -206,14 +212,29 @@ export abstract class BaseHttpAdapter implements ILLMProvider {
           signal: combinedSignal,
         });
 
+        invoked = true;
+        this.observation?.entered();
+        const response = await pending;
+        received = true;
         clearTimeout(timeout);
 
+        if (!response.ok) this.observation?.capture({source:'http',status:response.status});
         if (!response.ok) {
           await this.handleHttpError(response);
         }
 
         return (await response.json()) as RawCompletionResponse;
       } catch (error) {
+        if (this.observation && invoked && !signal?.aborted) {
+          if (!received) {
+            const cause = error instanceof TypeError ? error.cause : undefined;
+            if (timedOut?.aborted) this.observation.capture({source:'transport',reason:'timeout'});
+            else if (cause && typeof cause === 'object' && 'code' in cause) {
+              if(cause.code==='ECONNREFUSED') this.observation.capture({source:'transport',reason:'refused'});
+              if(cause.code==='ECONNRESET' || cause.code==='UND_ERR_SOCKET') this.observation.capture({source:'transport',reason:'response_loss'});
+            }
+          } else if (error instanceof SyntaxError) this.observation.capture({source:'response',result:'malformed'});
+        }
         lastError = error instanceof Error ? error : new Error(String(error));
 
         if (lastError.name === 'AbortError') {
@@ -231,6 +252,8 @@ export abstract class BaseHttpAdapter implements ILLMProvider {
         // Exponential backoff with jitter
         const delay = Math.min(1000 * Math.pow(2, attempt), 10_000) + Math.random() * 500;
         await new Promise((r) => setTimeout(r, delay));
+      } finally {
+        if (invoked) this.observation?.settled();
       }
     }
 
@@ -313,13 +336,14 @@ export abstract class BaseHttpAdapter implements ILLMProvider {
 
     const choice = raw.choices?.[0];
     if (!choice) {
+      this.observation?.capture({source:'response',result:'malformed'});
       throw new ProviderError('No choices in response', {
         providerId: this.providerId,
         retryable: true,
       });
     }
 
-    return {
+    const parsed: ChatCompletionResponse = {
       id: raw.id,
       content: choice.message?.content ?? null,
       toolCalls: this.parseToolCalls(choice.message?.tool_calls),
@@ -337,6 +361,12 @@ export abstract class BaseHttpAdapter implements ILLMProvider {
       ...(raw.usage ? {} : { usageUnknown: true }),
       model: raw.model || model,
     };
+    if (this.observation && !request.signal?.aborted) {
+      const valid = choice.message?.role === 'assistant' &&
+        (typeof choice.message.content === 'string' || (choice.message.content === null && !!parsed.toolCalls?.length));
+      this.observation.capture({source:'response',result:valid ? 'parsed_success' : 'malformed'});
+    }
+    return parsed;
   }
 
   /**

@@ -165,13 +165,14 @@ export function createWorkerRuntime(providerLedger?: RuntimeManagerDeps['provide
     budget: budgetPort,
     // Authoritative checkpoint commit/adoption (P29-3g.2).
     checkpoints: checkpointPort,
-    createProvider: (providerType, providerConfig) => {
+    createProvider: (providerType, providerConfig, binding) => {
       // P29-3g.4: the Agent Loop owns the ONE retry layer for physical provider
       // attempts. Adapter-internal retries would each be billable while the
       // runtime only reserved one logical call, so they are disabled here.
       const provider = createProvider(providerType, { ...providerConfig, maxRetries: 0 });
       return {
         ...provider,
+        binding,
         async chatCompletion(request) {
           try {
             return await provider.chatCompletion(request);

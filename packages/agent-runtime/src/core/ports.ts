@@ -52,6 +52,7 @@ export interface EmployeeSnapshot {
 
 /** Decrypted provider credentials — never persisted or logged. */
 export interface ProviderCredentials {
+  binding?: import('@ai-coworker/shared').ProviderConfigBinding;
   apiKey: string;
   baseUrl?: string | undefined;
   defaultModel?: string | undefined;
@@ -140,7 +141,7 @@ export interface EmployeePort {
 }
 
 export interface ProviderCredentialPort {
-  resolve(organizationId: string, providerType: LLMProviderType): Promise<ProviderCredentials | null>;
+  resolve(organizationId: string, providerType: LLMProviderType, modelId?: string): Promise<ProviderCredentials | null>;
 }
 
 export interface RuntimeUsage {

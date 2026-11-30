@@ -17,10 +17,14 @@ function confirmed(transition: AttemptLedgerTransition, state: DurableAttemptSta
     (transition.reason === undefined || transition.reason === 'OK');
 }
 
+type ObservedSelection = { providerType:string; modelId:string; nextOrdinal:number; observation?: import('./passive-provider-observer.js').PassiveAttempt };
+
 export interface ProviderLedgerProtocol {
   fallback?: {
     read(scope: AttemptLedgerScope): Promise<ProviderFrontier>;
     resolve(org:string,target:{providerType:LLMProviderType;modelId:string},request:ChatCompletionRequest):Promise<{
+      observation?: ObservedSelection['observation'];
+      binding?: import('@ai-coworker/shared').ProviderConfigBinding;
       estimateCost:(input:number,output:number)=>number;
       invoke:(request:ChatCompletionRequest)=>Promise<ChatCompletionResponse>;
     }>;
@@ -43,7 +47,8 @@ async function storage<T>(operation: () => Promise<T>): Promise<T> {
 
 interface DurableProviderAttemptInput {
   protocol: ProviderLedgerProtocol; scope: AttemptLedgerScope; providerType: string; model: string;
-  select?(scope:AttemptLedgerScope):Promise<{providerType:string;modelId:string;nextOrdinal:number}>;
+  select?(scope:AttemptLedgerScope):Promise<ObservedSelection>;
+  observationCancelled?():boolean;
   preflight(): Promise<void>; checkOwner(): Promise<void>;
   reserve(): Promise<BudgetReservation>; release(reservation: BudgetReservation): Promise<boolean>;
   invoke(): Promise<ChatCompletionResponse>;
@@ -75,7 +80,7 @@ export async function runDurableProviderAttempt(input: DurableProviderAttemptInp
   if (!reconcile) throw new Error('LEDGER_RECONCILIATION_UNAVAILABLE');
   await input.preflight();
   const select = input.select;
-  const decision = select ? await storage(() => select(scope)) : await selectSingleProvider(input);
+  const decision: ObservedSelection = select ? await storage(() => select(scope)) : await selectSingleProvider(input);
   const preflight = async () => {
     if (select) {
       const effects = await storage(() => input.protocol.sideEffects(scope, decision.nextOrdinal > 1));
@@ -116,12 +121,18 @@ export async function runDurableProviderAttempt(input: DurableProviderAttemptInp
   let failure: unknown;
   try { response = await input.invoke(); }
   catch (error) {
-    if (error instanceof ExecutionFenceLostError) throw error;
+    if (error instanceof ExecutionFenceLostError) { decision.observation?.end('ownership'); throw error; }
     failure = error;
   }
   const usage = response ? input.usage(response)
     : failure instanceof ProviderRateLimitError ? failure.reportedUsage : undefined;
-  await input.checkOwner();
+  try {
+    await input.checkOwner();
+  } catch (error) {
+    decision.observation?.end('ownership');
+    throw error;
+  }
+  decision.observation?.end(input.observationCancelled?.() ? 'control' : undefined);
   const version = await storage(() => input.settle(reservation, usage));
   const accounting = await storage(() => reconcile(target));
   if (!accounting.ok || accounting.state !== 'dispatched' ||

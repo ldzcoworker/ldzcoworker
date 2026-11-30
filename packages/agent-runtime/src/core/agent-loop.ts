@@ -527,6 +527,7 @@ export class AgentLoop {
               },
               reserve: () => this.reserveTurn(history, turnNumber, candidate?.estimateCost),
               release: reservation => this.cfg.budget.release({ ...scope, leaseId: reservation.leaseId }),
+              observationCancelled: () => !!this.cfg.signal?.aborted || this.remainingMs() <= 0,
               invoke: () => this.callProvider(history, candidate?.modelId, candidate?.invoke),
               usage: response => {
                 const usage = this.readUsage(response);

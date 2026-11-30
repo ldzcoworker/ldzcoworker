@@ -17,6 +17,7 @@ import type {
   BeginAttemptInput,
   DurableAttemptState,
   ProviderLedgerProtocol,
+  PassiveProviderRecorder,
 } from '@ai-coworker/agent-runtime';
 import {
   ProviderAttemptModel,
@@ -193,9 +194,9 @@ export function createProviderLedgerProtocol(): ProviderLedgerProtocol {
 }
 
 /** Internal composition for explicitly versioned tasks. Never installed by the default host. */
-export function createFallbackProviderProtocol(): ProviderLedgerProtocol {
+export function createFallbackProviderProtocol(recorder?: PassiveProviderRecorder): ProviderLedgerProtocol {
   return { ...createProviderLedgerProtocol(), fallback: {
-    read:scope=>readProviderFrontier(scope, true), resolve:resolveFallbackCandidate
+    read:scope=>readProviderFrontier(scope, true), resolve:recorder ? (org,target,request)=>resolveFallbackCandidate(org,target,request,recorder) : resolveFallbackCandidate
   }};
 }
 

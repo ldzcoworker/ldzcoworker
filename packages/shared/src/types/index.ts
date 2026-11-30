@@ -391,6 +391,12 @@ export interface ILLMProviderConfig {
   updatedAt: Date;
 }
 
+/** Internal provenance for an exact resolved adapter image. */
+export type ProviderConfigBinding =
+  | { readonly status: 'unavailable'; readonly reason: 'missing_revision' | 'invalid_revision' | 'unspecified_model' }
+  | { readonly status: 'verified'; readonly organizationId: string; readonly providerType: LLMProviderType;
+      readonly providerConfigId: string; readonly configRevision: string; readonly modelId: string };
+
 /**
  * Safe provider config (no secrets)
  */

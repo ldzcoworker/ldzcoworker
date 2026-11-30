@@ -37,6 +37,7 @@ export { OpenAICompatibleAdapter } from './adapters/openai-compatible.adapter.js
 
 // Services
 export { createProvider } from './services/provider-factory.service.js';
+export { PassiveProviderRecorder, passiveAttempt, type PassiveSink, type PassiveDiscard } from './core/passive-provider-observer.js';
 export {
   getOrCreateProvider,
   removeProvider,

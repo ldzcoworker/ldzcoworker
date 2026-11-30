@@ -13,6 +13,7 @@ export interface ILLMProviderConfigDocument extends Document {
   organizationId: mongoose.Types.ObjectId;
   providerType: LLMProviderType;
   displayName: string;
+  configRevision?: string;
   apiKeyEncrypted: string; // AES-256-GCM encrypted: iv:authTag:ciphertext (hex)
   baseUrl?: string;
   defaultModel?: string;
@@ -20,6 +21,11 @@ export interface ILLMProviderConfigDocument extends Document {
   createdBy: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export function isProviderConfigRevision(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 36 &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 }
 
 const llmProviderConfigSchema = new Schema<ILLMProviderConfigDocument>(
@@ -41,6 +47,11 @@ const llmProviderConfigSchema = new Schema<ILLMProviderConfigDocument>(
       trim: true,
       minlength: 1,
       maxlength: 200,
+    },
+    configRevision: {
+      type: String,
+      select: false,
+      validate: { validator: isProviderConfigRevision, message: 'Invalid configuration revision' },
     },
     apiKeyEncrypted: {
       type: String,
@@ -71,6 +82,7 @@ const llmProviderConfigSchema = new Schema<ILLMProviderConfigDocument>(
       transform: (_doc: any, ret: any) => {
         // NEVER expose encrypted key in JSON responses
         delete ret.apiKeyEncrypted;
+        delete ret.configRevision;
         if (ret.__v !== undefined) delete ret.__v;
         return ret;
       },

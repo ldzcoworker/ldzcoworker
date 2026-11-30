@@ -22,6 +22,7 @@ import type {
   ReceiptPort,
   ToolPolicyPort,
 } from '@ai-coworker/agent-runtime';
+import { bindProviderSnapshot } from './provider-config-binding.js';
 import { allowedSourceStates, readProviderPolicy } from '@ai-coworker/shared';
 import {
   claimTaskExecution,
@@ -383,19 +384,20 @@ export const employeePort: EmployeePort = {
 // -----------------------------------------------------------------------------
 
 export const providerCredentialPort: ProviderCredentialPort = {
-  async resolve(organizationId, providerType: LLMProviderType): Promise<ProviderCredentials | null> {
+  async resolve(organizationId, providerType: LLMProviderType, modelId?: string): Promise<ProviderCredentials | null> {
     const doc = await LLMProviderConfigModel.findOne({
       organizationId,
       providerType,
       isActive: true,
     })
-      .select('+apiKeyEncrypted')
+      .select('+apiKeyEncrypted +configRevision')
       .lean();
 
     if (!doc?.apiKeyEncrypted) return null;
 
     // Decryption happens here only — never persisted, never logged.
     return {
+      binding: bindProviderSnapshot(doc, modelId),
       apiKey: decryptApiKey(doc.apiKeyEncrypted),
       ...(doc.baseUrl ? { baseUrl: doc.baseUrl } : {}),
       ...(doc.defaultModel ? { defaultModel: doc.defaultModel } : {}),

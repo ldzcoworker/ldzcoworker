@@ -99,6 +99,7 @@ export {
 } from './agents/agent-versions.js';
 export {
   LLMProviderConfigModel,
+  isProviderConfigRevision,
   encryptApiKey,
   decryptApiKey,
   type ILLMProviderConfigDocument,

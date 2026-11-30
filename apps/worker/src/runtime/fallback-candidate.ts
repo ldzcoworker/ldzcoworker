@@ -1,5 +1,7 @@
 import {
   createProvider,
+  passiveAttempt,
+  type PassiveProviderRecorder,
   FallbackAdmissionError,
   estimateMessagesTokens,
   estimateTokens,
@@ -9,10 +11,13 @@ import {
 import { decryptApiKey, ModelProfileModel, LLMProviderConfigModel } from '@ai-coworker/database';
 import type { LLMProviderType } from '@ai-coworker/shared';
 
+import { bindProviderSnapshot } from './provider-config-binding.js';
+
 export async function resolveFallbackCandidate(
   organizationId: string,
   target: { providerType: LLMProviderType; modelId: string },
-  request: ChatCompletionRequest
+  request: ChatCompletionRequest,
+  recorder?: PassiveProviderRecorder
 ) {
   const { providerType, modelId } = target;
   const profile = await ModelProfileModel.findOne(target)
@@ -74,7 +79,7 @@ export async function resolveFallbackCandidate(
   const configs = await (async () => {
     try {
       return await LLMProviderConfigModel.find({ organizationId, providerType, isActive: true })
-        .select('+apiKeyEncrypted baseUrl')
+        .select('organizationId providerType baseUrl +apiKeyEncrypted +configRevision')
         .limit(2)
         .lean();
     } catch {
@@ -100,15 +105,20 @@ export async function resolveFallbackCandidate(
     }
     const apiKey = decryptApiKey(cfg.apiKeyEncrypted);
     if (!apiKey.trim()) throw new Error();
+    const binding = bindProviderSnapshot(cfg, modelId);
+    const observation = recorder && passiveAttempt(recorder,binding);
     const adapter = createProvider(providerType, {
       apiKey,
       ...(cfg.baseUrl && { baseUrl: cfg.baseUrl }),
       defaultModel: modelId,
+      ...(observation && {passiveAttempt:observation}),
       maxRetries: 0,
       refuseRedirects: true,
     });
     return {
       target,
+      binding,
+      ...(observation && {observation}),
       estimateCost: (i: number, o: number) => (i * inPrice + o * outPrice) / 1e6,
       invoke: (r: ChatCompletionRequest) => adapter.chatCompletion({ ...r, model: modelId }),
     };

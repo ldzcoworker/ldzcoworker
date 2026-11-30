@@ -38,7 +38,18 @@ try {
   await registry.start();
 
   // Use fallback protocol for multi-provider execution
-  const protocol = createFallbackProviderProtocol();
+  let recorder;
+  const passiveEvents = [];
+  if (job.boundary === 'C10-B' && process.env.PASSIVE_RACE_FIXTURE === '1') {
+    const { PassiveProviderRecorder } = await import('@ai-coworker/agent-runtime');
+    const { backfillProviderConfigRevisions } = await import('../../../../packages/database/dist/provider-config-revision-backfill.js');
+    await backfillProviderConfigRevisions(20);
+    recorder = new PassiveProviderRecorder({
+      observed: (provider, kind) => passiveEvents.push([provider, kind]),
+      discarded: reason => passiveEvents.push(['discard', reason]),
+    });
+  }
+  const protocol = createFallbackProviderProtocol(recorder);
 
   // Shorten lease TTL for crash testing (same as B.2c pattern)
   const originalReserve = budgetPort.reserve.bind(budgetPort);
@@ -265,7 +276,7 @@ try {
     };
   }
   const result = await runtime.executeTask(job.task);
-  await send('result', { status: result.status, reason: result.reason });
+  await send('result', { status: result.status, reason: result.reason, ...(recorder && {passiveEvents}) });
 } catch (error) {
   await send('failure', { message: error.message }).catch(() => {});
   process.exitCode = 1;
