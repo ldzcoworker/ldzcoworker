@@ -21,7 +21,8 @@ test('compiled local admission, epoch, capacity and sole trial',()=>{
   now=30000;
   const t=store.admit(s);assert.equal(t.trial,true);
   assert.equal(store.admit(s).kind,'REJECT_OPEN');
-  store.observe(s,t.ticket,{source:'response',result:'parsed_success'});
+  store.startTrial(s,t.ticket);
+  store.finalizeTrial(s,t.ticket,{source:'response',result:'parsed_success'});
   assert.equal(store.snapshot(s).health,'healthy');
 });
 

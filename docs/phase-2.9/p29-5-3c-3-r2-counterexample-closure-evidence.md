@@ -1,0 +1,9 @@
+# Counterexample evidence
+
+The unchanged contract-probe.mjs from the accepted enforcement audit was run before R2 production edits. Its two schedules reproduced the original JSON output. The accepted subjects both showed OPEN with openUntil 90,000 at clock 60,000. One still owned a ticket. Both decisions previously contained only REJECT_OPEN and PROVIDER_ADMISSION_OPEN. Releasing the pre-fetch continuation after outer rejection produced one native fetch, one entered callback and zero server POSTs.
+
+R2's compiled “identical OPEN snapshots report the original synchronous rejection branch” repeats that schedule using two actual subjects in one breaker and asserts TRIAL_OCCUPIED versus OPEN_COOLDOWN at identical snapshots. The separate two-build differential executes the same capacity, expiry, stale-operation, invalid-clock, observe and finalization schedule against the checkpoint JS and current JS. Decision fields excluding the new cause, clock sample counts, sizes, lifecycle dispositions and snapshots compare equal.
+
+The held-continuation tests exercise compiled AgentLoop.callProvider and DeepSeekAdapter. Each checks outer rejection, outstanding continuation, same-instance trial contention, actual release and completion, zero native fetch calls, zero entered/capture/settled callbacks and zero requests at the independent loopback listener. The caller abandons the original ticket only after that proof; a fresh trial is then eligible and the stale ticket is inert. The suite covers seven recognized control reasons. Each reason passed in three additional fresh final-build processes. The two original R1 expiry schedules also passed three fresh final-build runs each, with one actual held POST per schedule.
+
+These are compiled boundary tests. They give no full-worker enforcing E16, H30 or C10-B credit.

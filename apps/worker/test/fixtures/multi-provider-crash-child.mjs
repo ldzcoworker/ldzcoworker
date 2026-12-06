@@ -12,11 +12,12 @@
 // This fixture does NOT import test-utils/env.js to preserve parent-passed env vars.
 
 import './recovery-environment.mjs';
+import { trackAttemptTimers } from './http-attempt-timers.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import mongoose from 'mongoose';
 import { createWorkerRuntime, getWorkerRegistry } from '../../dist/runtime/host.js';
-import { createFallbackProviderProtocol } from '../../dist/runtime/attempt-ledger.js';
+import { createEnforcingProviderProtocol, createFallbackProviderProtocol } from '../../dist/runtime/attempt-ledger.js';
 import { budgetPort } from '../../dist/runtime/budget-port.js';
 import { checkpointPort } from '../../dist/runtime/checkpoint-port.js';
 import { messagePort } from '../../dist/runtime/ports.js';
@@ -49,7 +50,52 @@ try {
       discarded: reason => passiveEvents.push(['discard', reason]),
     });
   }
-  const protocol = createFallbackProviderProtocol(recorder);
+  const enforcing = job.enforcing || process.env.ENFORCING_RACE_FIXTURE === '1';
+  const enforcementEvents = [];
+  let nativeFetchCount = 0;
+  if (enforcing) {
+    const nativeFetch = globalThis.fetch;
+    globalThis.fetch = (...args) => { nativeFetchCount++; return nativeFetch(...args); };
+  }
+  let elapsed = 0;
+  let trialState;
+  if (enforcing) {
+    const { backfillProviderConfigRevisions } = await import('../../../../packages/database/dist/provider-config-revision-backfill.js');
+    await backfillProviderConfigRevisions(20);
+    if (job.primingTasks) {
+      // Read the actual subject selected by the compiled protocol. Only the real
+      // worker can modify its health during this schedule.
+      const { CircuitBreaker } = await import('@ai-coworker/agent-runtime');
+      const admit = CircuitBreaker.prototype.admit;
+      CircuitBreaker.prototype.admit = function(subject) {
+        const decision = admit.call(this,subject);
+        if (subject.providerType===job.trialProvider) {
+          trialState = () => ({subject,view:this.snapshot(subject), sizes:this.sizes});
+        }
+        return decision;
+      };
+    } else if (job.boundary === 'C10-B') {
+      // Seed only local breaker state. The existing process harness controls actual
+      // dispatch, lease expiry, takeover and late delivery without any durable edits.
+      const { CircuitBreaker } = await import('@ai-coworker/agent-runtime');
+      const admit = CircuitBreaker.prototype.admit;
+      CircuitBreaker.prototype.admit = function(subject) {
+        if (subject.providerType === 'qwen') {
+          CircuitBreaker.prototype.admit = admit;
+          for (let i = 0; i < 3; i++) {
+            const grant = admit.call(this, subject);
+            this.observe(subject, grant.ticket, {source:'http',status:503});
+          }
+          elapsed = 30000;
+          trialState = () => ({view:this.snapshot(subject), sizes:this.sizes});
+        }
+        return admit.call(this, subject);
+      };
+    }
+  }
+  const protocol = enforcing
+    ? createEnforcingProviderProtocol({clock:() => elapsed, sink:event => enforcementEvents.push(event)})
+    : createFallbackProviderProtocol(recorder);
 
   // Shorten lease TTL for crash testing (same as B.2c pattern)
   const originalReserve = budgetPort.reserve.bind(budgetPort);
@@ -246,6 +292,27 @@ try {
   await send('ready', { workerId: registry.workerId, dbName: mongoose.connection.name, modules });
 
   const runtime = createWorkerRuntime(protocol);
+  if (job.primingTasks) {
+    const results=[];
+    for(const task of job.primingTasks)results.push((await runtime.executeTask(task)).status);
+    const proceed=once(process,'message');
+    await send('primed',{results,enforcementEvents:[...enforcementEvents],nativeFetchCount,trialState:trialState()});
+    const [command]=await proceed;
+    assert.equal(command.action,'advance');
+    elapsed=30000;
+    nativeFetchCount=0;
+    enforcementEvents.length=0;
+    if (boundary==='trial-before-reserve' || boundary==='trial-after-dispatch') {
+      const pre=boundary==='trial-before-reserve';
+      const port=pre?budgetPort:protocol.ledger, method=pre?'reserve':'markDispatched';
+      const original=port[method].bind(port);
+      port[method]=async input=>{
+        if(!pre)await original(input);
+        await send('trial-held',{nativeFetchCount,enforcementEvents,trialState:trialState()});
+        await new Promise(()=>{});
+      };
+    }
+  }
   if (boundary === 'C10-B') {
     const resolve = protocol.fallback.resolve.bind(protocol.fallback);
     protocol.fallback.resolve = async (...args) => {
@@ -275,8 +342,19 @@ try {
       const cancel=await poll(...args); await send('cancel-check',{cancel}); return cancel;
     };
   }
+  if(boundary==='trial-after-post'){
+    const original=globalThis.fetch;
+    globalThis.fetch=(...args)=>{
+      const result=original(...args);
+      void send('physical-fetch',{nativeFetchCount,trialState:trialState()});
+      return result;
+    };
+  }
+  const timers = enforcing && boundary === 'C10-B' ? trackAttemptTimers() : undefined;
   const result = await runtime.executeTask(job.task);
-  await send('result', { status: result.status, reason: result.reason, ...(recorder && {passiveEvents}) });
+  const attemptTimers = await timers?.snapshot();
+  timers?.close();
+  await send('result', { status: result.status, reason: result.reason, ...(attemptTimers && {attemptTimers}), ...(recorder && {passiveEvents}), ...(enforcing && {nativeFetchCount,enforcementEvents,trialState:trialState?.()}) });
 } catch (error) {
   await send('failure', { message: error.message }).catch(() => {});
   process.exitCode = 1;

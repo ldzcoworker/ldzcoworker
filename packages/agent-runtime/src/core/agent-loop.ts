@@ -475,7 +475,11 @@ export class AgentLoop {
       eligible: [{ ...target, organizationId: turn.organizationId }], budgetAdmitted: fits,
     });
     if (admission.action === 'STOP') throw new FallbackAdmissionError(admission.reason);
-    return { ...target, ...adapter, nextOrdinal: admission.nextOrdinal };
+    const enforcement = adapter.enforcement;
+    const invoke = enforcement
+      ? (request: ChatCompletionRequest) => enforcement.send(() => adapter.invoke(request))
+      : adapter.invoke;
+    return { ...target, ...adapter, invoke, nextOrdinal: admission.nextOrdinal };
   }
 
   /**

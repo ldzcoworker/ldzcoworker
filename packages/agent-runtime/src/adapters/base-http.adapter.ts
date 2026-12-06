@@ -193,10 +193,11 @@ export abstract class BaseHttpAdapter implements ILLMProvider {
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       let invoked = false;
       let received = false;
+      let timeout: ReturnType<typeof setTimeout> | undefined;
       let timedOut: AbortSignal | undefined;
       try {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+        timeout = setTimeout(() => controller.abort(), this.timeoutMs);
 
         // Combine signals if external signal provided
         const combinedSignal = signal
@@ -204,13 +205,18 @@ export abstract class BaseHttpAdapter implements ILLMProvider {
           : controller.signal;
 
         timedOut = controller.signal;
-        const pending = fetch(url, {
+        const init: RequestInit = {
           method: 'POST',
           ...(this.refuseRedirects && { redirect: 'error' as const }),
           headers: this.getHeaders(),
           body: JSON.stringify(body),
           signal: combinedSignal,
-        });
+        };
+        if (combinedSignal.aborted) {
+          clearTimeout(timeout);
+          throw combinedSignal.reason;
+        }
+        const pending = fetch(url, init);
 
         invoked = true;
         this.observation?.entered();
@@ -225,6 +231,7 @@ export abstract class BaseHttpAdapter implements ILLMProvider {
 
         return (await response.json()) as RawCompletionResponse;
       } catch (error) {
+        clearTimeout(timeout);
         if (this.observation && invoked && !signal?.aborted) {
           if (!received) {
             const cause = error instanceof TypeError ? error.cause : undefined;

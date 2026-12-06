@@ -1,3 +1,4 @@
+import {waitForBoundary} from './fixtures/wait-for-boundary.mjs';
 // =============================================================================
 // Multi-provider C9/C10 crash tests (P29-5.2B.3c Gate B.3)
 // =============================================================================
@@ -55,7 +56,9 @@ function createEndpoint(label) {
     const usage = { prompt_tokens: 4, completion_tokens: 1, total_tokens: 5 };
     if (holdResponse) res.once('close',()=>connections.push({at:new Date().toISOString(),finished:res.writableFinished}));
     if (holdResponse) await new Promise((release) => { releaseHeld = release; });
-    if (status === 429) {
+    if(status===503) {
+      res.writeHead(503,{'content-type':'application/json'}).end(JSON.stringify({error:{message:'fixture unavailable'}}));
+    } else if (status === 429) {
       res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '0', 'x-ratelimit-remaining': '0' })
         .end(JSON.stringify({ error: { message: 'rate limited', type: 'rate_limit_error', code: 'rate_limit_exceeded' }, usage }));
     } else if (typeof status === 'object' && status.toolCall) {
@@ -143,6 +146,7 @@ async function setupFixture(t, urls, policyOverride, allowedTools = []) {
   t.after(async () => {
     await closeQueue().catch(() => {});
     await disconnectRedis().catch(() => {});
+    assert.equal(mongoose.connection.name,dbName);
     await mongoose.connection.dropDatabase().catch(() => {});
     await mongoose.disconnect().catch(() => {});
   });
@@ -159,7 +163,7 @@ async function setupFixture(t, urls, policyOverride, allowedTools = []) {
 // ---------------------------------------------------------------------------
 // Child process management
 // ---------------------------------------------------------------------------
-function startChild(f, boundary) {
+function startChild(f, boundary, options={}) {
   const child = spawn(process.execPath, [CHILD_ENTRY], {
     shell: false, windowsHide: true,
     env: { ...process.env, MONGODB_DB_NAME: f.dbName },
@@ -172,18 +176,18 @@ function startChild(f, boundary) {
   function waitFor(event) {
     return new Promise((resolve, reject) => {
       const finish = (fn, value) => { clearTimeout(timer); child.off('message', onMsg); child.off('exit', onExit); child.off('error', onErr); fn(value); };
-      const onMsg = (msg) => { if (msg.event === event) finish(resolve, msg); if (msg.event === 'failure') finish(reject, Error(msg.message)); };
+      const onMsg = (msg) => { if (msg.event === event) finish(resolve, msg); if (msg.event === 'failure') finish(reject, Error(msg.message)); else if(msg.event==='result' && event!=='result')finish(reject,Error('Terminal task before '+event+': '+msg.status)); };
       const onExit = () => finish(reject, Error('Child exited before ' + event + ': ' + stderr));
       const onErr = (e) => finish(reject, e);
       const timer = setTimeout(() => finish(reject, Error('Missing child event ' + event)), 30000);
       child.on('message', onMsg); child.once('exit', onExit); child.once('error', onErr);
-      const seen = events.find((m) => m.event === event || m.event === 'failure');
+      const seen = events.find((m) => m.event === event || m.event === 'failure' || m.event==='result');
       if (seen) onMsg(seen);
       else if (child.exitCode !== null || child.signalCode !== null) onExit();
     });
   }
   child.on('message', (msg) => events.push(msg));
-  child.send({ boundary, task: { taskId: f.task.id, organizationId: f.orgId.toString() }, dbName: f.dbName });
+  child.send({ ...options, boundary, task: { taskId: f.task.id, organizationId: f.orgId.toString() }, dbName: f.dbName });
   return { child, exit, events, waitFor, async stop() { if (child.exitCode === null && child.signalCode === null && !events.some(e=>e.event==='result'||e.event==='failure')) child.kill('SIGKILL'); return exit; } };
 }
 
@@ -464,26 +468,34 @@ test('C10-A: dead-worker generation takeover', { timeout: 60000 }, async (t) => 
 // ===========================================================================
 // C10-B: Live stale-worker late response
 // ===========================================================================
-test('C10-B: live stale-worker late response', { timeout: 90000 }, async (t) => {
+for(const real of [false,true]) test(real?'5.3d real HTTP candidate C10-B':'C10-B: live stale-worker late response', { timeout: 90000 }, async (t) => {
   const pEp = createEndpoint('deepseek-chat');
   const c1Ep = createEndpoint('qwen-max');
   const c2Ep = createEndpoint('gpt-4o');
   const [pUrl, c1Url, c2Url] = await Promise.all([pEp.start(), c1Ep.start(), c2Ep.start()]);
   t.after(async () => { c1Ep.release(); await pEp.close(); await c1Ep.close(); await c2Ep.close(); });
   pEp.responses.push(429);
-  c1Ep.responses.push(200);
-  c1Ep.setHold(true);
+  if(!real)c1Ep.responses.push(200);
+  c1Ep.setHold(!real);
   c1Ep.resetBodyReceived();
 
   const f = await setupFixture(t, [pUrl, c1Url, c2Url]);
-  const worker = startChild(f, 'C10-B');
+  const options=real?await primeOptions(f,CANDIDATE_1,c2Ep,c1Ep):{};
+  const worker = startChild(f, 'C10-B',options);
+  const primeCounts=real?[0,3,3]:[0,0,0];
   let replacement;
   const heartbeat = workerId => WorkerHeartbeatModel.findOne({workerId}).select('lastHeartbeatAt status').lean();
   const stamp = () => new Date().toISOString();
   try {
     const ready = await worker.waitFor('ready');
+    if(real){
+      await verifyPriming(t,worker,f,options);
+      assert.deepEqual([pEp,c1Ep,c2Ep].map(ep=>ep.requests.length),primeCounts);
+      c1Ep.setHold(true);c1Ep.resetBodyReceived();
+      worker.child.send({action:'advance'});
+    }
     await worker.waitFor('transport-start');
-    await Promise.race([c1Ep.bodyReceived,worker.exit.then(()=>{throw Error('exit before POST');})]);
+    await waitForBoundary(c1Ep.bodyReceived,'candidate complete POST',{exit:worker.exit});
     const before=await f.snapshot();
     const lease=before.budget.activeLease;
     assert.equal(lease.leaseId,before.rows[1].budgetReservationId);
@@ -516,7 +528,7 @@ test('C10-B: live stale-worker late response', { timeout: 90000 }, async (t) => 
     assert.equal(worker.child.signalCode,null);
     process.kill(ready.pid,0);
     const aliveAt=stamp();
-    replacement=startChild(f,'control');
+    replacement=startChild(f,'control',{enforcing:real || process.env.ENFORCING_RACE_FIXTURE==='1'});
     const nextReady=await replacement.waitFor('ready');
     const next=await replacement.waitFor('result');
     assert.equal(next.status,'skipped');
@@ -539,9 +551,23 @@ test('C10-B: live stale-worker late response', { timeout: 90000 }, async (t) => 
     assert.equal(late.some(e=>e.event==='write'||e.event==='transport-abort'),false);
     const after=await f.snapshot();
     assert.deepEqual(after,held);
-    assert.deepEqual([pEp,c1Ep,c2Ep].map(ep=>ep.requests.length),[1,1,0]);
+    if (real || process.env.ENFORCING_RACE_FIXTURE === '1') {
+      assert.deepEqual(result.enforcementEvents, ['allowed', 'service_failure', 'trial_granted',
+        'trial_started', 'trial_finalized', 'discarded']);
+      assert.deepEqual(next.enforcementEvents, []);
+      assert.equal(result.nativeFetchCount, 2);
+      assert.deepEqual(result.attemptTimers, {allocated: 2, referenced: 0});
+      assert.equal(next.nativeFetchCount, 0);
+      const {view, sizes} = result.trialState;
+      assert.equal(view.state, 'OPEN');
+      assert.equal(view.lastFailure, 0);
+      assert.equal(view.observedAt, 0);
+      assert.equal(view.lastSuccess, undefined);
+      assert.equal(sizes.tickets, 0);
+    }
+    assert.deepEqual([pEp,c1Ep,c2Ep].map((ep,i)=>ep.requests.length-primeCounts[i]),[1,1,0]);
     t.diagnostic('R3 '+JSON.stringify({ready,before,earlyAt,early,firstBeat,lastBeat,at,sweep,held,aliveAt,nextReady,next,releasedAt,
-      success,denied,result,exit,after,events:worker.events,connections:c1Ep.connections,posts:[1,1,0],postAt:c1Ep.requests[0].at}));
+      success,denied,result,exit,after,events:worker.events,connections:c1Ep.connections,posts:[1,1,0],primeCounts,postAt:c1Ep.requests[primeCounts[1]].at}));
   } finally {
     c1Ep.release();
     await worker.stop();
@@ -634,6 +660,8 @@ test('C10-C: cross-generation attempt ceiling with 4th candidate', { timeout: 90
     assert.equal(final.session.employeeVersion,original.session.employeeVersion);
     assert.deepEqual(final.rows[0],original.rows[0]);
     assert.deepEqual(final.budget.settlementReceipts.map(r=>r.leaseId),final.rows.map(r=>r.budgetReservationId));
+    if (process.env.ENFORCING_RACE_FIXTURE === '1')
+      assert.deepEqual(result.enforcementEvents,['allowed','service_failure','allowed','service_failure']);
     assert.equal(workerB.events.filter(e=>e.event==='reserve').length,2);
     t.diagnostic('R2 '+JSON.stringify({original,estimate,events:workerB.events,readyB,result,final,models:c2Ep.requests.map(r=>JSON.parse(r.body).model)}));
     assert.equal(final.task.error,'PHYSICAL_ATTEMPT_CEILING_REACHED');
@@ -694,3 +722,120 @@ test('C10-C: cross-generation attempt ceiling with 4th candidate', { timeout: 90
     }));
   } finally { await workerB.stop(); }
 });
+
+async function pinnedTask(f, primary, candidates=[]) {
+  const original=await EmployeeModel.findById(f.task.assignedEmployeeId).lean();
+  const employee=await EmployeeModel.create({...original,_id:new mongoose.Types.ObjectId(),
+    slug:'priming-'+new mongoose.Types.ObjectId(),providerType:primary.providerType,modelName:primary.modelId,
+    providerFallback:{enabled:true,candidates}});
+  const version=await snapshotEmployeeVersion({employee,changeType:'create'});
+  return cloneTask(f,employee,version);
+}
+async function cloneTask(f,employee,version) {
+  const session=new mongoose.Types.ObjectId().toString();
+  const task=await TaskModel.create({...f.task.toObject(),_id:new mongoose.Types.ObjectId(),assignedEmployeeId:employee._id,
+    providerLedgerSessionV1:['v2',session,employee.id,version.version,version.fingerprint].join(':')});
+  return {taskId:task.id,organizationId:f.orgId.toString()};
+}
+async function primeOptions(f,target,predecessor,endpoint){
+  const tasks=[];
+  for(let i=0;i<3;i++)tasks.push(await pinnedTask(f,CANDIDATE_2,[target]));
+  predecessor.responses.push(429,429,429);endpoint.responses.push(503,503,503);
+  return {enforcing:true,primingTasks:tasks,trialProvider:target.providerType};
+}
+async function verifyPriming(t,child,f,options){
+  const primed=await child.waitFor('primed');
+  assert.deepEqual(primed.results,['failed','failed','failed']);
+  assert.equal(primed.nativeFetchCount,6);
+  assert.equal(primed.trialState.view.state,'OPEN');
+  assert.equal(primed.trialState.view.failures,3);
+  assert.equal(primed.trialState.subject.organizationId,f.orgId.toString());
+  assert.equal(primed.trialState.subject.providerType,options.trialProvider);
+  const priming=[];
+  for(const scope of options.primingTasks){
+    const rows=await ProviderAttemptModel.find(scope).sort({attemptOrdinal:1}).lean();
+    const budget=await ExecutionBudgetModel.findOne(scope).lean();
+    assert.deepEqual(rows.map(r=>[r.attemptOrdinal,r.providerType,r.outcome]),[
+      [1,'openai','retryable_failure'],[2,options.trialProvider,'unknown']]);
+    assert.deepEqual(budget.settlementReceipts.map(r=>r.disposition),['actual','conservative']);
+    priming.push({scope,rows,budget});
+  }
+  t.diagnostic('REAL_HTTP_PRIMING '+JSON.stringify({primed,priming}));
+  return primed;
+}
+
+for (const boundary of ['trial-before-reserve','trial-after-dispatch','trial-after-post']) {
+  test('5.3d real process kill '+boundary,{timeout:90000},async t=>{
+    const endpoints=['deepseek-chat','qwen-max','gpt-4o'].map(createEndpoint);
+    const urls=await Promise.all(endpoints.map(ep=>ep.start()));
+    t.after(async()=>{for(const ep of endpoints){ep.release();await ep.close();}});
+    const f=await setupFixture(t,urls);
+    const [primary,,predecessor]=endpoints;
+    const options=await primeOptions(f,PRIMARY,predecessor,primary);
+    const worker=startChild(f,boundary,options),children=[worker];
+    const spawn=(scope=f)=>{const c=startChild(scope,'control',{enforcing:true});children.push(c);return c;};
+    try{
+      const ready=await worker.waitFor('ready');
+      const primed=await verifyPriming(t,worker,f,options);
+      const prime=primary.requests.length;assert.equal(prime,3);
+      if(boundary==='trial-after-post'){primary.setHold(true);primary.resetBodyReceived();}
+      worker.child.send({action:'advance'});
+      const sent=boundary==='trial-after-post',unused=boundary==='trial-before-reserve';
+      const boundaryEvent=await worker.waitFor(sent?'physical-fetch':'trial-held');
+      if(sent)await waitForBoundary(primary.bodyReceived,'complete original POST',{exit:worker.exit});
+      assert.equal(boundaryEvent.trialState.view.state,'HALF_OPEN');
+      assert.deepEqual(boundaryEvent.trialState.subject,primed.trialState.subject);
+      assert.equal(boundaryEvent.nativeFetchCount,Number(sent));
+      const before=await f.snapshot();
+      assert.equal(before.task.executionOwner,ready.workerId);
+      assert.equal(before.rows.length,unused?0:1);
+      assert.equal(!!before.budget.activeLease,!unused);
+      assert.equal(before.budget.settlementReceipts,undefined);
+      assert.equal(primary.requests.length-prime,Number(sent));
+      if(!unused)assert.equal(before.rows[0].dispatchState,'dispatched');
+      let independentPosts=0;
+      if(unused){
+        const competing=spawn();const same=await competing.waitFor('result');await competing.exit;
+        assert.equal(same.status,'skipped');assert.equal(same.nativeFetchCount,0);
+        const independent=await pinnedTask(f,PRIMARY);
+        const other=spawn({...f,task:{id:independent.taskId}});
+        const bReady=await other.waitFor('ready'),bResult=await other.waitFor('result');await other.exit;
+        assert.notEqual(bReady.pid,ready.pid);assert.equal(bResult.status,'completed');
+        assert.deepEqual(bResult.enforcementEvents,['allowed','success']);
+        assert.equal(bResult.nativeFetchCount,1);independentPosts=1;
+        t.diagnostic('INDEPENDENT_PROCESS '+JSON.stringify({bReady,bResult,same,independent}));
+      }
+      const death=await worker.stop();assert.throws(()=>process.kill(ready.pid,0),{code:'ESRCH'});
+      if(sent)primary.release();
+      if(!unused){
+        const early=await f.sweep(new Date());
+        assert.equal(early.skippedBudgetLease,1);
+        await new Promise(r=>setTimeout(r,Math.max(0,before.budget.activeLease.expiresAt-Date.now()+40)));
+      }
+      const sweep=await f.sweep(new Date()),recovered=await f.snapshot();
+      assert.deepEqual(sweep.errors,[]);
+      const replacement=spawn();const nextReady=await replacement.waitFor('ready'),next=await replacement.waitFor('result');
+      await replacement.exit;assert.notEqual(nextReady.pid,ready.pid);
+      const final=await f.snapshot();await f.sweep(new Date());const repeated=await f.snapshot();
+      assert.deepEqual(repeated,final);
+      assert.equal(primary.requests.length,prime+Number(sent)+independentPosts+next.nativeFetchCount);
+      if(unused){
+        assert.equal(recovered.budget.settlementReceipts,undefined);
+        assert.deepEqual(recovered.rows,[]);
+        assert.equal(next.status,'completed');assert.deepEqual(next.enforcementEvents,['allowed','success']);
+        assert.equal(next.nativeFetchCount,1);assert.equal(final.rows[0].attemptOrdinal,1);
+        assert.ok(final.task.executionGeneration>before.task.executionGeneration);
+      }else{
+        assert.equal(recovered.task.providerLedgerRecovery,'blocked');
+        assert.equal(recovered.task.activeCheckpoint,undefined);assert.equal(recovered.budget.activeLease??null,null);
+        assert.equal(recovered.budget.settlementReceipts[0].disposition,'conservative');
+        assert.equal(recovered.budget.settlementReceipts[0].leaseId,before.rows[0].budgetReservationId);
+        assert.equal(next.nativeFetchCount,0);assert.deepEqual(next.enforcementEvents,[]);
+        assert.deepEqual(recovered,final);
+      }
+      t.diagnostic('TRIAL_KILL '+JSON.stringify({boundary,ready,death,boundaryEvent,before,sweep,recovered,nextReady,next,final,prime,independentPosts,mainPosts:Number(sent),replacementPosts:next.nativeFetchCount}));
+    }finally{primary.release();for(const c of children)await c.stop();}
+  });
+}
+
+

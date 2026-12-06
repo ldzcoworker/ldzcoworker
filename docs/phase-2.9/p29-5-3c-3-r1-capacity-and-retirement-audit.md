@@ -1,0 +1,7 @@
+# Capacity and retirement audit
+
+One pending record and one entry.trial symbol represent an exclusive invocation. A fresh symbol identifies each ticket and epoch. The maps are private to one instance. Admission validates the five-field subject, checks existing occupancy and rejects a competitor even under ticket pressure or a faulty clock. An unrelated invalid clock sample still bypasses; the historical nonthrowing clock contract remains applicable to unrelated subjects. A missing optional store carries no stored authority.
+
+Expiry maintenance changes the trial epoch and cooldown once. It retains pending and started exclusive tickets. Nonexclusive expired tickets follow their previous cleanup. Eviction requires no outstanding tickets. Default bounds are 1,024 entries, 64 per organization and 1,024 tickets overall. Maintenance is bounded by the entry and ticket limits. There are no per-ticket timers, completed-ticket set, promise registry or force-unlock operation.
+
+An invocation whose caller never proves abandonment or completion can occupy its slot for the lifetime of the process. Other existing occupied subjects still reject; a genuinely unrelated subject can encounter the approved capacity bypass. Only quiescent entries qualify for eviction. A new process has fresh authority. This mechanism provides neither cross-process exclusivity nor proof that a remote server stopped executing when local transport completed.

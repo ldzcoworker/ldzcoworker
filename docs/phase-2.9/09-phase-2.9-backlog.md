@@ -65,7 +65,7 @@ Status column: `OPEN` (not started), `BLOCKED` (dependency/decision), `DEFERRED`
 | PRV-01 | `ModelProfile` + static fallback | M | — | **DONE (5.1)** | global registry, explicit unknown, registry/static/mixed provenance |
 | PRV-02 | Provider resolver (per-execution credentials, cache invalidation) | H | PRV-01 | **FOUNDATION (5.1)** | deterministic selection + fingerprint/TTL cache; fallback in PRV-03 |
 | PRV-03 | Fallback chain (retryable only) + record provider used | H | PRV-02 | Code reliability COMPLETE ([B.4 sign-off](p29-5-2-prv03-reliability-signoff.md)). Production activation BLOCKED. | Approved v2 advances only after confirmed metered 429 with matching durable proof. Earlier B.3a pending status is historical. |
-| PRV-04 | Circuit breaker + provider health | M | PRV-03 | INTERNAL PRIMITIVES COMPLETE ([5.3b report](p29-5-3b-implementation-report.md)) | Authoritative revision writers and binding complete ([5.3c.1 revision report](p29-5-3c-1-implementation-report.md)). Validate external writers before rollout. Passive metrics, isolated v2 admission and final reliability verification pending |
+| PRV-04 | Circuit breaker + provider health | M | PRV-03 | Internal primitives, revision binding, passive observations and explicit pinned-v2 admission verified ([5.3c.3 worker evidence](p29-5-3c-3-enforcement-implementation-report.md)). 5.3d reliability, external writers, mixed-version routing, rollback and staging remain open. Production activation blocked. |
 
 ### Tool platform
 
@@ -234,3 +234,43 @@ Open follow-ups remain separately tracked: production queue isolation, mixed-ver
 ## PRV-04 after P29-5.3c.2
 
 Passive observation and aggregate metrics are complete in explicit pinned v2. Admission, full crash regression, external writer verification and staging remain open. Production ledger default remains disabled. See the [verification report](p29-5-3c-2-implementation-report.md).
+
+## P29-5.3c.3-R1 primitive amendment
+
+H06/H16 reject an occupied subject during clock failure. H10/H28/H30 retain HALF_OPEN exclusivity from grant through definitive abandonment or actual finalization. Historical H01–H30 definitions and unrelated dispositions remain intact. Full-worker H30, C10-B and E01–E38 await separate integration review. See the [R1 lifecycle amendment](p29-5-3c-3-r1-ticket-lifecycle-amendment.md).
+
+## R2 remediation
+
+Both audit blockers are closed at their tested boundaries. E01–E38, enforcing H30 and C10-B remain pending. [R2 handoff](p29-5-3c-3-r2-enforcement-handoff.md)
+
+## PRV-04 after internal admission verification
+
+5.3c.3 worker acceptance is complete, including E01–E38. PRV-04 final reliability, external writers, mixed-version queue routing, staging and rollback validation stay open. [Implementation evidence](p29-5-3c-3-enforcement-implementation-report.md)
+
+
+## 4 December 2026 — HTTP attempt timer remediation
+
+The verified R1 build retires each nonstreaming attempt deadline before retry backoff and preserves the header and actual settlement boundaries. The original 5.3d stop remains historical evidence. Full 5.3d verification awaits review of the new protected adapter hashes and 1,335-case inventory. PRV-04 final code sign-off remains pending. [R1 results](p29-5-3d-r1-implementation-report.md)
+
+
+## 4 December 2026 — Final verification of the timer-remediated build
+
+P29-5.3d completed code-level verification of the explicitly composed pinned-v2 worker. All 1,335 accepted historical cases and ten new cases passed. The R1 ticket lifecycle, R2 attribution, R1 adapter timer repair and standalone recovery contract remain authoritative. Production activation stays blocked pending operational gates. P29-6 remains an architecture handoff only. [Final sign-off](p29-5-3d-final-reliability-signoff.md)
+
+## 5 December 2026 — Delegation design disposition
+
+P29-6a delivered proposals for RT-07–12 and SEC-11. These implementation items remain open. Gate 6b may start only after architecture review and separate authorization. The 21 invariants and 50 planned acceptance cases add zero executed test identities. The verified historical inventory remains 1,345.
+
+| Backlog item | Proposed implementation and acceptance |
+|---|---|
+| RT-07, RT-11 | Subtree stop and recovery in 6f. D27–31, D39, D45 cover cancellation races and uncertain effects. |
+| RT-08 | Root lifetime quotas and per-issuer escrow in 6b/6c. Require a certified bound or decline the effect. D03–12, D39–43. |
+| RT-09, RT-12 | Bounded typed results, ordered join-all, serial waves and task inspection in 6e/6g. D21–24, D32, D35–36, D47–48. |
+| RT-10 | Trusted message/action identity and unique child binding in 6b/6d. D01–02, D13–18, D42. |
+| SEC-11 | Attenuated grants and live revocation in 6c/6f/6g. D08–09, D34, D36–38, D44–46. |
+
+[Proposed acceptance matrix](p29-6a-crash-and-concurrency-matrix.md) · [Review and handoff](p29-6a-6b-handoff.md)
+
+## 5 December 2026 — Delegation foundation and separate authority review
+
+The 6b.1 foundation covers structural validation, replay binding and legacy compatibility. Independently review 6b.2 issuance and roster CAS before 6c accounting. RT-07–12 and SEC-11 remain open. I01–I21 and D01–D50 retain their original identities. [Foundation test mapping](p29-6b-1-test-evidence.md) · [6b.2 handoff](p29-6b-1-6b-2-handoff.md)

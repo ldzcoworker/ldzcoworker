@@ -17,9 +17,10 @@ const defaults = Object.freeze({
 });
 type Options = { [K in keyof typeof defaults]: number };
 type Phase = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
+type RejectionCause = 'OPEN_COOLDOWN' | 'TRIAL_OCCUPIED' | 'TRIAL_CAPACITY_UNAVAILABLE';
 type Admission =
   | { kind: 'ALLOW'; ticket: symbol; trial: boolean }
-  | { kind: 'REJECT_OPEN'; reason: 'PROVIDER_ADMISSION_OPEN' }
+  | { kind: 'REJECT_OPEN'; reason: 'PROVIDER_ADMISSION_OPEN'; cause: RejectionCause }
   | { kind: 'BYPASS_UNAVAILABLE'; reason: 'capacity' | 'identity' | 'clock' | 'unavailable' };
 
 interface Entry {
@@ -62,7 +63,9 @@ function validate(o: Options) {
   if (o.retentionMs <= o.cooldownMs + o.trialMs) throw new RangeError('Insufficient retention');
 }
 
-const reject = (): Admission => ({ kind: 'REJECT_OPEN', reason: 'PROVIDER_ADMISSION_OPEN' });
+const reject = (cause: RejectionCause): Admission => ({
+  kind: 'REJECT_OPEN', reason: 'PROVIDER_ADMISSION_OPEN', cause,
+});
 function open(entry: Entry, until: number) {
   entry.epoch = Symbol();
   entry.state = 'OPEN';
@@ -105,6 +108,15 @@ export class CircuitBreaker {
     return now;
   }
 
+  private trialTime() {
+    try {
+      return this.time();
+    } catch {
+      // A failed optional clock cannot revoke invocation ownership.
+      return undefined;
+    }
+  }
+
   private retire(ticket: symbol, p: Pending) {
     this.pending.delete(ticket);
     p.entry.outstanding--;
@@ -117,7 +129,7 @@ export class CircuitBreaker {
       if (now < p.expires) continue;
       if (p.entry.trial === ticket && p.entry.state === 'HALF_OPEN')
         open(p.entry, p.expires + this.options.cooldownMs);
-      if (!p.live) this.retire(ticket, p);
+      if (p.entry.trial !== ticket) this.retire(ticket, p);
     }
     for (const [key, e] of this.entries) {
       if (!e.outstanding && now >= e.openUntil && now - e.touched >= this.options.retentionMs)
@@ -159,13 +171,22 @@ export class CircuitBreaker {
   admit(subject: ProviderSubject): Admission {
     const key = subjectKey(subject);
     if (!key) return { kind: 'BYPASS_UNAVAILABLE', reason: 'identity' };
+    // Occupancy can be decided even if the optional clock cannot be read.
+    if (this.entries.get(key)?.trial) {
+      const now = this.trialTime();
+      if (now !== undefined) this.maintain(now);
+      return reject('TRIAL_OCCUPIED');
+    }
     const now = this.time();
-    if (now === undefined) return { kind: 'BYPASS_UNAVAILABLE', reason: 'clock' };
+    if (now === undefined) {
+      return { kind: 'BYPASS_UNAVAILABLE', reason: 'clock' };
+    }
     this.maintain(now);
     let e = this.entries.get(key);
-    if (e && (e.trial || now < e.openUntil)) return reject();
+    if (e?.trial) return reject('TRIAL_OCCUPIED');
+    if (e && now < e.openUntil) return reject('OPEN_COOLDOWN');
     if (this.pending.size >= this.options.maxTickets) {
-      if (e?.state === 'OPEN') return reject();
+      if (e?.state === 'OPEN') return reject('TRIAL_CAPACITY_UNAVAILABLE');
       return this.bypassCapacity();
     }
     e ??= this.allocate(key, subject.organizationId, now);
@@ -189,33 +210,42 @@ export class CircuitBreaker {
     return { kind: 'ALLOW', trial, ticket };
   }
 
-  // Call immediately before entering a real trial invocation. No transport is started here.
-  startTrial(subject: ProviderSubject, ticket: symbol) {
-    const now = this.time();
-    if (now === undefined) return false;
-    this.maintain(now);
+  // A real transport has returned its promise. Even an expired grant owns this slot.
+  startTrial(subject: ProviderSubject, ticket: symbol): 'current' | 'unobservable' | 'ignored' {
     const p = this.pending.get(ticket);
-    if (
-      !p ||
-      p.key !== subjectKey(subject) ||
-      p.entry.trial !== ticket ||
-      p.epoch !== p.entry.epoch ||
-      p.live
-    )
-      return false;
+    if (!p || p.key !== subjectKey(subject) || p.entry.trial !== ticket || p.live) return 'ignored';
+    const now = this.trialTime();
+    if (now !== undefined) this.maintain(now);
+    else if (p.epoch === p.entry.epoch) open(p.entry, this.lastTime + this.options.cooldownMs);
     p.live = true;
-    return true;
+    return p.epoch === p.entry.epoch ? 'current' : 'unobservable';
   }
 
   observe(subject: ProviderSubject, ticket: symbol, evidence: HealthEvidence) {
+    if (this.pending.get(ticket)?.entry.trial === ticket) return 'ignored';
     const observation = classifyHealth(evidence);
     if (observation.kind === 'unknown' && evidence?.source !== 'unknown') return 'ignored';
     return this.complete(subject, ticket, observation);
   }
 
-  // Before dispatch this relinquishes an unused trial immediately. After startTrial it
-  // signals transport finalization without trusted evidence and requires a full cooldown.
+  // The caller guarantees its continuation cannot enter transport after abandonment.
+  abandonTrial(subject: ProviderSubject, ticket: symbol) {
+    const p = this.pending.get(ticket);
+    if (!p || p.entry.trial !== ticket || p.live) return 'ignored';
+    return this.complete(subject, ticket, undefined);
+  }
+
+  // Only the caller which has proved actual transport completion may retire a started trial.
+  finalizeTrial(subject: ProviderSubject, ticket: symbol, evidence?: HealthEvidence) {
+    const p = this.pending.get(ticket);
+    if (!p || p.entry.trial !== ticket || !p.live) return 'ignored';
+    const observation = evidence && classifyHealth(evidence);
+    const malformed = observation?.kind === 'unknown' && evidence?.source !== 'unknown';
+    return this.complete(subject, ticket, malformed ? undefined : observation);
+  }
+
   finish(subject: ProviderSubject, ticket: symbol) {
+    if (this.pending.get(ticket)?.entry.trial === ticket) return 'ignored';
     return this.complete(subject, ticket, undefined);
   }
 
@@ -224,7 +254,7 @@ export class CircuitBreaker {
     ticket: symbol,
     observation: HealthObservation | undefined
   ) {
-    const now = this.time();
+    const now = this.pending.get(ticket)?.entry.trial === ticket ? this.trialTime() : this.time();
     if (now !== undefined) this.maintain(now);
     const p = this.pending.get(ticket);
     if (!p || p.key !== subjectKey(subject)) return 'ignored';

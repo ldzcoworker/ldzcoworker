@@ -301,3 +301,6 @@ export { LEDGER_V1_ATTEMPTS } from './core/durable-provider-turn.js';
 export { decideFallback, type FallbackDecisionInput } from './core/fallback-decision.js';
 
 export { FallbackAdmissionError, inspectPinnedFrontier } from './core/provider-frontier.js';
+
+export { ProviderAdmissionAttempt, admissionEvents, type AdmissionEvent } from './core/provider-admission.js';
+export { CircuitBreaker } from './core/circuit-breaker.js';

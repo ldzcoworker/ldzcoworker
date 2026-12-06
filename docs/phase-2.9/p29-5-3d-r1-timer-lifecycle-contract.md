@@ -1,0 +1,7 @@
+# Nonstreaming physical attempt deadline contract
+
+An attempt owns the timer that drives its own AbortController. The default is 60,000 ms. The deadline covers receipt of response headers. Once headers arrive it is cleared even if parsing the actual body remains outstanding. A local error, transport rejection or observed cancellation retires that attempt's deadline before classification or retry backoff. Each subsequent physical attempt allocates a distinct handle.
+
+The combined signal, pre-fetch guard, redirect handling, request serialization, provider error causes and retry schedule retain their existing boundaries. Clearing a timer releases a Node resource. The original transport continuation still determines settlement. The R1 breaker grant, R2 signal guard, post-response ownership fence, receipts and checkpoint pointer retain their respective authority. Streaming and model-list paths have separate lifecycles.
+
+T13 exercises exceptions through the existing passiveAttempt bridge, including a rejected thenable. This gate does not extend the contract to arbitrary raw user callbacks. T12 checks concurrent handles with one response held open. Test attribution uses the immediate caller of Node setTimeout in the compiled adapter, async_hooks destruction events and WeakRef. Backoff allocations are identified separately. The fixed identity and counts are asserted so an unrecognized allocation site fails the check.

@@ -32,6 +32,8 @@ import {
 } from '@ai-coworker/database';
 import { assertExecutionOwnership } from './ports.js';
 import { readProviderFrontier } from '@ai-coworker/database';
+import { CircuitBreaker, type AdmissionEvent } from '@ai-coworker/agent-runtime';
+import { admissionMetrics } from '../observability/provider-admission.js';
 import { resolveFallbackCandidate } from './fallback-candidate.js';
 
 export type AttemptLedgerErrorCode =
@@ -197,6 +199,20 @@ export function createProviderLedgerProtocol(): ProviderLedgerProtocol {
 export function createFallbackProviderProtocol(recorder?: PassiveProviderRecorder): ProviderLedgerProtocol {
   return { ...createProviderLedgerProtocol(), fallback: {
     read:scope=>readProviderFrontier(scope, true), resolve:recorder ? (org,target,request)=>resolveFallbackCandidate(org,target,request,recorder) : resolveFallbackCandidate
+  }};
+}
+
+/** Internal explicit pinned-v2 composition. Each construction starts a fresh breaker. */
+export function createEnforcingProviderProtocol(options: {
+  clock?: () => number;
+  bounds?: ConstructorParameters<typeof CircuitBreaker>[1];
+  sink?: (event: AdmissionEvent) => void;
+} = {}): ProviderLedgerProtocol {
+  const store = new CircuitBreaker(options.clock ?? (() => performance.now()), options.bounds);
+  const sink = options.sink ?? admissionMetrics();
+  return { ...createProviderLedgerProtocol(), fallback: {
+    read: scope => readProviderFrontier(scope,true),
+    resolve: (org,target,request) => resolveFallbackCandidate(org,target,request,undefined,{store,sink}),
   }};
 }
 

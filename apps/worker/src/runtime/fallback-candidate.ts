@@ -1,5 +1,7 @@
 import {
   createProvider,
+  ProviderAdmissionAttempt,
+  type CircuitBreaker, type AdmissionEvent,
   passiveAttempt,
   type PassiveProviderRecorder,
   FallbackAdmissionError,
@@ -17,7 +19,8 @@ export async function resolveFallbackCandidate(
   organizationId: string,
   target: { providerType: LLMProviderType; modelId: string },
   request: ChatCompletionRequest,
-  recorder?: PassiveProviderRecorder
+  recorder?: PassiveProviderRecorder,
+  enforcing?: {store: CircuitBreaker; sink: (event: AdmissionEvent) => void}
 ) {
   const { providerType, modelId } = target;
   const profile = await ModelProfileModel.findOne(target)
@@ -107,17 +110,23 @@ export async function resolveFallbackCandidate(
     if (!apiKey.trim()) throw new Error();
     const binding = bindProviderSnapshot(cfg, modelId);
     const observation = recorder && passiveAttempt(recorder,binding);
+    const enforcement = enforcing && new ProviderAdmissionAttempt(enforcing.store,binding,enforcing.sink);
+    const transport = enforcement ? {
+      entered: () => enforcement.entered(), capture: enforcement.capture.bind(enforcement),
+      settled: () => enforcement.settled(), end: () => {},
+    } : observation;
     const adapter = createProvider(providerType, {
       apiKey,
       ...(cfg.baseUrl && { baseUrl: cfg.baseUrl }),
       defaultModel: modelId,
-      ...(observation && {passiveAttempt:observation}),
+      ...(transport && {passiveAttempt:transport}),
       maxRetries: 0,
       refuseRedirects: true,
     });
     return {
       target,
       binding,
+      ...(enforcement && {enforcement}),
       ...(observation && {observation}),
       estimateCost: (i: number, o: number) => (i * inPrice + o * outPrice) / 1e6,
       invoke: (r: ChatCompletionRequest) => adapter.chatCompletion({ ...r, model: modelId }),

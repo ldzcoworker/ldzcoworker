@@ -72,7 +72,8 @@ describe('bounded process-local provider admission', () => {
     const t = outcomes[0]!;
     if (t.kind !== 'ALLOW') throw Error();
     expect(f.store.admit(subject).kind).toBe('REJECT_OPEN');
-    f.store.observe(subject, t.ticket, ok);
+    f.store.startTrial(subject, t.ticket);
+    f.store.finalizeTrial(subject, t.ticket, ok);
     expect(f.snap()).toMatchObject({ state: 'CLOSED', health: 'healthy', failures: 0 });
   });
   it.each([fail, neutral, { source: 'unknown' } as const])(
@@ -80,17 +81,18 @@ describe('bounded process-local provider admission', () => {
     (event) => {
       const f = fixture();
       const t = f.trial();
-      f.store.observe(subject, t, event);
+      f.store.startTrial(subject, t);
+      f.store.finalizeTrial(subject, t, event);
       expect(f.snap()).toMatchObject({ state: 'OPEN', openUntil: 60000, failures: 3 });
     }
   );
   it('H28 distinguishes unused abandonment from in-flight finalization', () => {
     const f = fixture();
-    f.store.finish(subject, f.trial());
+    f.store.abandonTrial(subject, f.trial());
     const t = f.ticket();
-    expect(f.store.startTrial(subject, t)).toBe(true);
-    expect(f.store.startTrial(subject, t)).toBe(false);
-    f.store.finish(subject, t);
+    expect(f.store.startTrial(subject, t)).toBe('current');
+    expect(f.store.startTrial(subject, t)).toBe('ignored');
+    f.store.finalizeTrial(subject, t);
     expect(f.snap()?.openUntil).toBe(60000);
     expect(f.store.finish(subject, t)).toBe('ignored');
   });
@@ -114,16 +116,19 @@ describe('bounded process-local provider admission', () => {
     expect(f.store.observe(subject, stale, ok)).toBe('ignored');
     expect(f.snap()?.state).toBe('OPEN');
   });
-  it('H10/H30 expiry before transport permits a replacement after cooldown', () => {
+  it('H10/H30 expired pending trial requires definitive abandonment before replacement', () => {
     const f = fixture();
     const old = f.trial();
     f.clock.now = 60000;
     expect(f.snap()).toMatchObject({ state: 'OPEN', openUntil: 90000 });
     f.clock.now = 90000;
+    expect(f.store.admit(subject).kind).toBe('REJECT_OPEN');
+    f.store.abandonTrial(subject, old);
     const t = f.ticket();
     expect(f.store.observe(subject, old, ok)).toBe('ignored');
     expect(f.snap()?.state).toBe('HALF_OPEN');
-    f.store.observe(subject, t, ok);
+    f.store.startTrial(subject, t);
+    f.store.finalizeTrial(subject, t, ok);
     expect(f.snap()?.health).toBe('healthy');
   });
   it('H30 expiry during transport retains the slot until actual finalization', () => {
@@ -134,6 +139,7 @@ describe('bounded process-local provider admission', () => {
     expect(f.store.admit(subject).kind).toBe('REJECT_OPEN');
     expect(f.store.sizes.tickets).toBe(1);
     expect(f.store.observe(subject, t, ok)).toBe('ignored');
+    expect(f.store.finalizeTrial(subject, t, ok)).toBe('ignored');
     expect(f.store.sizes.tickets).toBe(0);
     expect(f.snap()?.health).not.toBe('healthy');
     expect(f.store.admit(subject).kind).toBe('ALLOW');
@@ -209,10 +215,11 @@ describe('bounded process-local provider admission', () => {
     const t = f.trial();
     for (const now of [29, NaN, Infinity, -1, Number.MAX_VALUE]) {
       f.clock.now = now;
-      expect(f.store.admit(subject)).toMatchObject({ reason: 'clock' });
+      expect(f.store.admit(subject).kind).toBe('REJECT_OPEN');
+      expect(f.store.admit({ ...subject, modelId: 'other' })).toMatchObject({ reason: 'clock' });
       expect(f.snap()).toBeUndefined();
     }
-    expect(f.store.finish(subject, t)).toBe('ignored');
+    expect(f.store.abandonTrial(subject, t)).toBe('ignored');
     f.clock.now = 60000;
     expect(f.store.admit(subject)).toMatchObject({ trial: true });
   });
@@ -250,3 +257,142 @@ describe('bounded process-local provider admission', () => {
       expect(() => fixture(options)).toThrow(RangeError);
   });
 });
+
+describe('R1 exclusive invocation authority', () => {
+  it.each(['pending', 'started'] as const)('R01-R04/R11/R22-R25/R32 retains %s authority under pressure', async phase => {
+    const f = fixture({maxTickets: 1});
+    const ticket = f.trial();
+    if (phase === 'started') expect(f.store.startTrial(subject, ticket)).toBe('current');
+    f.clock.now = 2_000_000;
+    const contenders = await Promise.all(Array.from({length: 100}, async () => f.store.admit(subject)));
+    expect(contenders.every(a => a.kind === 'REJECT_OPEN')).toBe(true);
+    expect(f.store.admit({...subject, modelId: 'other'}).kind).toBe('BYPASS_UNAVAILABLE');
+    expect(f.snap()?.openUntil).toBe(90000);
+    expect(f.store.sizes).toEqual({entries: 1, tickets: 1});
+    f.clock.now = NaN;
+    expect(f.store.admit(subject).kind).toBe('REJECT_OPEN');
+    f.clock.now = 2_000_001;
+    if (phase === 'pending') expect(f.store.startTrial(subject, ticket)).toBe('unobservable');
+    expect(f.store.startTrial(subject, ticket)).toBe('ignored');
+    f.store.finalizeTrial(subject, ticket);
+    expect(f.store.sizes.tickets).toBe(0);
+  });
+
+  it('R06-R10/R26/R30 only the original pending ticket can be abandoned', () => {
+    const f = fixture(), g = fixture(), a = f.trial(), b = g.trial();
+    expect(f.store.startTrial(subject, b)).toBe('ignored');
+    expect(f.store.abandonTrial(subject, b)).toBe('ignored');
+    expect(f.store.finalizeTrial(subject, a)).toBe('ignored');
+    expect(f.store.abandonTrial(subject, a)).toBe('accepted');
+    expect(f.store.abandonTrial(subject, a)).toBe('ignored');
+    expect(f.snap()).toMatchObject({lastSuccess: undefined, lastFailure: 0, openUntil: 30000});
+    expect(g.store.sizes.tickets).toBe(1);
+    const replacement = f.ticket();
+    f.store.startTrial(subject, replacement);
+    expect(f.store.abandonTrial(subject, replacement)).toBe('ignored');
+    expect(f.store.sizes.tickets).toBe(1);
+  });
+
+  it.each([ok, fail])('R12-R16/R20/R27 ignores early and expired %j', evidence => {
+    const f = fixture(), ticket = f.trial();
+    expect(f.store.startTrial(subject, ticket)).toBe('current');
+    expect(f.store.observe(subject, ticket, evidence)).toBe('ignored');
+    expect(f.store.finish(subject, ticket)).toBe('ignored');
+    expect(f.store.admit(subject).kind).toBe('REJECT_OPEN');
+    f.clock.now = 91000;
+    expect(f.store.finalizeTrial(subject, ticket, evidence)).toBe('ignored');
+    expect(f.snap()).toMatchObject({openUntil: 90000, lastFailure: 0, lastSuccess: undefined});
+    const next = f.ticket();
+    expect(f.store.finalizeTrial(subject, ticket, evidence)).toBe('ignored');
+    expect(f.store.admit(subject).kind).toBe('REJECT_OPEN');
+    f.store.abandonTrial(subject, next);
+  });
+
+  it('R25 a failing clock cannot bypass or strand a granted invocation', () => {
+    let now = 0;
+    const store = new CircuitBreaker(() => {
+      if (now < 0) throw Error('clock unavailable');
+      return now;
+    });
+    for (let i = 0; i < 3; i++) {
+      const a = store.admit(subject);
+      if (a.kind !== 'ALLOW') throw Error(a.kind);
+      store.observe(subject, a.ticket, fail);
+    }
+    now = 30000;
+    const a = store.admit(subject);
+    if (a.kind !== 'ALLOW') throw Error(a.kind);
+    now = -1;
+    expect(store.admit(subject).kind).toBe('REJECT_OPEN');
+    expect(store.startTrial(subject, a.ticket)).toBe('unobservable');
+    expect(store.finalizeTrial(subject, a.ticket, ok)).toBe('ignored');
+    expect(store.sizes.tickets).toBe(0);
+    now = 60000;
+    expect(store.snapshot(subject)?.lastSuccess).toBeUndefined();
+  });
+
+  it('R21/R28/R29/R31 finalization is definitive across revision and eviction', () => {
+    const f = fixture(), ticket = f.trial();
+    const other = {...subject, configRevision: 'next'};
+    f.record(ok, other);
+    f.store.startTrial(subject, ticket);
+    f.store.finalizeTrial(subject, ticket);
+    expect(f.store.observe(subject, ticket, ok)).toBe('ignored');
+    f.clock.now = 2_000_000;
+    expect(f.snap()?.health).toBe('unknown');
+    f.record(fail);
+    for (let i = 0; i < 500; i++) expect(f.store.finalizeTrial(subject, ticket, ok)).toBe('ignored');
+    expect(f.store.sizes).toEqual({entries: 1, tickets: 0});
+    expect(f.snap()?.failures).toBe(1);
+  });
+});
+
+
+describe('R2 admission rejection attribution', () => {
+  const rejection = (cause: string) => ({kind: 'REJECT_OPEN', reason: 'PROVIDER_ADMISSION_OPEN', cause});
+
+  it('attributes ordinary cooldown and time-eligible trial capacity refusal', () => {
+    const f = fixture({maxTickets: 1});
+    f.opened();
+    expect(f.store.admit(subject)).toEqual(rejection('OPEN_COOLDOWN'));
+    f.ticket({...subject, modelId: 'other'});
+    f.clock.now = 30000;
+    expect(f.store.admit(subject)).toEqual(rejection('TRIAL_CAPACITY_UNAVAILABLE'));
+  });
+
+  it.each([false,true])('attributes occupied trial across expiry, clock failure and capacity (started=%s)', started => {
+    const f = fixture({maxTickets:1});
+    const t = f.trial();
+    if (started) f.store.startTrial(subject, t);
+    for (const now of [30000, 91000, 40000, NaN]) {
+      f.clock.now = now;
+      expect(f.store.admit(subject)).toEqual(rejection('TRIAL_OCCUPIED'));
+    }
+    f.clock.now = 92000;
+    const foreign = fixture().trial();
+    expect(f.store.abandonTrial(subject, foreign)).toBe('ignored');
+    expect(f.store.admit(subject)).toEqual(rejection('TRIAL_OCCUPIED'));
+    if (started) f.store.finalizeTrial(subject,t);
+    else f.store.abandonTrial(subject,t);
+    const replacement = f.ticket();
+    expect(f.store.abandonTrial(subject,t)).toBe('ignored');
+    expect(f.store.finalizeTrial(subject,t,ok)).toBe('ignored');
+    expect(f.store.admit(subject)).toEqual(rejection('TRIAL_OCCUPIED'));
+    f.store.abandonTrial(subject,replacement);
+  });
+
+  it('attributes from one clock sample without consulting a snapshot', () => {
+    let samples=0;
+    const store=new CircuitBreaker(() => { samples++; return 0; });
+    for(let n=0;n<3;n++){
+      const a=store.admit(subject);
+      if(a.kind!=='ALLOW') throw Error(a.kind);
+      store.observe(subject,a.ticket,fail);
+    }
+    store.snapshot=()=>{throw Error('unexpected snapshot');};
+    const before=samples;
+    expect(store.admit(subject)).toEqual(rejection('OPEN_COOLDOWN'));
+    expect(samples-before).toBe(1);
+  });
+});
+

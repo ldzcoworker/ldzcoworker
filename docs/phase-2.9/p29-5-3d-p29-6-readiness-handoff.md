@@ -1,0 +1,7 @@
+# Read-only handoff for delegation architecture
+
+ADR-002 and the existing execution architecture direct future delegation through a normal durable child Task. The current Task model already has organization, employee, generation, owner, immutable provider session marker, deadline and authoritative checkpoint pointer. EmployeeVersion snapshots and fingerprints pin configuration. RuntimeManager and the host own execution, cancellation and provider invocation. The budget runtime owns per-task, single-document reservation and settlement. The API recovery sweep and queue publisher already reconcile task state and delivery. These are the reuse boundaries.
+
+Open design decisions include authorization across parent/child roles, stable idempotency keys for child creation, parent/root/session linkage, depth and fan-out, cross-task budget allocation, inherited deadline, cancellation propagation, waiting/approval, terminal result adoption and recovery after the child write but before enqueue or parent acknowledgement. Define recoverable single-document transitions for each crash window, including uncertain provider work. Decide how to audit and reconcile an orphan child.
+
+Retain one execution engine and the existing task queue. A new queue requires an ADR. No delegation implementation or schema, API, queue or runtime-port change was made. PRV-04 verification supplies provider behavior evidence only.

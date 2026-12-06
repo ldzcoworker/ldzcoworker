@@ -3,10 +3,11 @@
 // =============================================================================
 
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { readTaskDelegation, type TaskDelegationFields } from './task-delegation.js';
 import { parseProviderExecution } from '@ai-coworker/shared';
 import type { TaskStatus, TaskPriority, TaskExecutionMode } from '@ai-coworker/shared';
 
-export interface ITaskDocument extends Document {
+export interface ITaskDocument extends Document, TaskDelegationFields {
   organizationId: mongoose.Types.ObjectId;
   createdBy: mongoose.Types.ObjectId;
   assignedEmployeeId?: mongoose.Types.ObjectId;
@@ -62,6 +63,18 @@ export interface ITaskDocument extends Document {
 
 const taskSchema = new Schema<ITaskDocument>(
   {
+    // Preserve raw BSON until the complete marked shape is validated together.
+    delegationVersion: { type: Schema.Types.Mixed, immutable: true },
+    rootTaskId: { type: Schema.Types.Mixed, immutable: true },
+    parentTaskId: { type: Schema.Types.Mixed, immutable: true },
+    delegationDepth: { type: Schema.Types.Mixed, immutable: true },
+    delegatedBySessionId: { type: Schema.Types.Mixed, immutable: true },
+    delegationRequestId: { type: Schema.Types.Mixed, immutable: true },
+    issuingGeneration: { type: Schema.Types.Mixed, immutable: true },
+    slot: { type: Schema.Types.Mixed, immutable: true },
+    waveId: { type: Schema.Types.Mixed, immutable: true },
+    targetPin: { type: Schema.Types.Mixed, immutable: true },
+    tree: { type: Schema.Types.Mixed },
     organizationId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
@@ -162,6 +175,10 @@ const taskSchema = new Schema<ITaskDocument>(
     },
   }
 );
+
+taskSchema.pre('validate', function () {
+  readTaskDelegation(this);
+});
 
 // Indexes
 taskSchema.index({ organizationId: 1, status: 1 });

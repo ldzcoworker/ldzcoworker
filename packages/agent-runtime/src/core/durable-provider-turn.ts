@@ -17,12 +17,14 @@ function confirmed(transition: AttemptLedgerTransition, state: DurableAttemptSta
     (transition.reason === undefined || transition.reason === 'OK');
 }
 
-type ObservedSelection = { providerType:string; modelId:string; nextOrdinal:number; observation?: import('./passive-provider-observer.js').PassiveAttempt };
+type Enforcement = import('./provider-admission.js').ProviderAdmissionAttempt;
+type ObservedSelection = { enforcement?: Enforcement; providerType:string; modelId:string; nextOrdinal:number; observation?: import('./passive-provider-observer.js').PassiveAttempt };
 
 export interface ProviderLedgerProtocol {
   fallback?: {
     read(scope: AttemptLedgerScope): Promise<ProviderFrontier>;
     resolve(org:string,target:{providerType:LLMProviderType;modelId:string},request:ChatCompletionRequest):Promise<{
+      enforcement?: Enforcement;
       observation?: ObservedSelection['observation'];
       binding?: import('@ai-coworker/shared').ProviderConfigBinding;
       estimateCost:(input:number,output:number)=>number;
@@ -89,77 +91,84 @@ export async function runDurableProviderAttempt(input: DurableProviderAttemptInp
     await input.preflight();
   };
   await preflight();
-  const reservation = await storage(input.reserve);
-  // An unacknowledged insert may have committed. Leave its lease and provenance for recovery.
-  const releaseUnused = async () => {
-    await input.checkOwner();
-    if (!(await storage(() => input.release(reservation)))) throw new Error('LEDGER_UNUSED_RELEASE_UNRESOLVED');
-  };
-  const intent = await storage(async () => {
+  const enforcement = decision.enforcement;
+  enforcement?.admit();
+  try {
+    const reservation = await storage(input.reserve);
+    // An unacknowledged insert may have committed. Leave its lease and provenance for recovery.
+    const releaseUnused = async () => {
+      await input.checkOwner();
+      if (!(await storage(() => input.release(reservation)))) throw new Error('LEDGER_UNUSED_RELEASE_UNRESOLVED');
+    };
+    const intent = await storage(async () => {
+      try {
+        return await ledger.beginAttempt({ ...scope, attemptOrdinal: decision.nextOrdinal,
+          providerType: decision.providerType, modelId: decision.modelId, budgetReservationId: reservation.leaseId });
+      } catch (error) {
+        if (ledger.intentWriteNotSubmitted?.(error)) await releaseUnused();
+        throw error;
+      }
+    });
+    if (intent.created !== true || intent.state !== 'intent' || !intent.attemptId) throw new Error('LEDGER_INTENT_NOT_CREATED');
+    const target = { attemptId: intent.attemptId, scope };
     try {
-      return await ledger.beginAttempt({ ...scope, attemptOrdinal: decision.nextOrdinal,
-        providerType: decision.providerType, modelId: decision.modelId, budgetReservationId: reservation.leaseId });
+      await preflight();
     } catch (error) {
-      if (ledger.intentWriteNotSubmitted?.(error)) await releaseUnused();
+      // No dispatch CAS was submitted by this caller. Only a still-authorized owner can release.
+      await releaseUnused();
       throw error;
     }
-  });
-  if (intent.created !== true || intent.state !== 'intent' || !intent.attemptId) throw new Error('LEDGER_INTENT_NOT_CREATED');
-  const target = { attemptId: intent.attemptId, scope };
-  try {
+    const dispatch = await storage(() => ledger.markDispatched(target));
+    if (!confirmed(dispatch, 'dispatched')) throw new Error('LEDGER_DISPATCH_UNRESOLVED');
+    // Neither the Task read nor the dispatch CAS is atomic with the remote HTTP send.
     await preflight();
-  } catch (error) {
-    // No dispatch CAS was submitted by this caller. Only a still-authorized owner can release.
-    await releaseUnused();
-    throw error;
-  }
-  const dispatch = await storage(() => ledger.markDispatched(target));
-  if (!confirmed(dispatch, 'dispatched')) throw new Error('LEDGER_DISPATCH_UNRESOLVED');
-  // Neither the Task read nor the dispatch CAS is atomic with the remote HTTP send.
-  await preflight();
-  let response: ChatCompletionResponse | undefined;
-  let failure: unknown;
-  try { response = await input.invoke(); }
-  catch (error) {
-    if (error instanceof ExecutionFenceLostError) { decision.observation?.end('ownership'); throw error; }
-    failure = error;
-  }
-  const usage = response ? input.usage(response)
-    : failure instanceof ProviderRateLimitError ? failure.reportedUsage : undefined;
-  try {
-    await input.checkOwner();
-  } catch (error) {
-    decision.observation?.end('ownership');
-    throw error;
-  }
-  decision.observation?.end(input.observationCancelled?.() ? 'control' : undefined);
-  const version = await storage(() => input.settle(reservation, usage));
-  const accounting = await storage(() => reconcile(target));
-  if (!accounting.ok || accounting.state !== 'dispatched' ||
-      accounting.evidence.leaseId !== reservation.leaseId || accounting.evidence.attemptId !== intent.attemptId ||
-      accounting.evidence.disposition !== (usage ? 'actual' : 'conservative')) throw new Error('LEDGER_SETTLEMENT_UNVERIFIED');
-  await input.checkOwner();
-  const classification = classifyRetryDecision(failure);
-  const outcome = response ? 'success' : failure instanceof ProviderRateLimitError ? 'retryable_failure'
-    : failure instanceof ProviderError && classification.decision === 'permanent' &&
-      failure.statusCode !== undefined ? 'permanent_failure' : undefined;
-  if (!outcome) {
-    const uncertain = await storage(() => ledger.markUncertainAttempt({ ...target, errorCode: 'PROVIDER_OUTCOME_UNKNOWN' }));
-    if (!confirmed(uncertain, 'uncertain')) throw new Error('LEDGER_FINALIZATION_UNRESOLVED');
-    throw new Error('PROVIDER_OUTCOME_UNKNOWN');
-  }
-  const final = await storage(() => ledger.settleAttempt({ ...target, outcome,
-    ...(usage ? { usage: { tokensIn: usage.inputTokens, tokensOut: usage.outputTokens } } : {}) }));
-  if (!confirmed(final, 'settled')) throw new Error('LEDGER_FINALIZATION_UNRESOLVED');
-  if (!response) {
-    if (outcome === 'retryable_failure' && !usage) throw new Error('LEDGER_ACTUAL_USAGE_REQUIRED');
-    if (select) {
-      // The provider body may contain sensitive data. Preserve only retry classification and delay.
-      if (failure instanceof ProviderRateLimitError)
-        throw new ProviderRateLimitError(decision.providerType, 'PROVIDER_RATE_LIMITED', failure.retryAfterMs);
-      throw new Error('PROVIDER_PERMANENT_REJECTION');
+    let response: ChatCompletionResponse | undefined;
+    let failure: unknown;
+    try { response = await input.invoke(); }
+    catch (error) {
+      if (error instanceof ExecutionFenceLostError) { decision.observation?.end('ownership'); throw error; }
+      failure = error;
     }
-    throw failure;
+    const usage = response ? input.usage(response)
+      : failure instanceof ProviderRateLimitError ? failure.reportedUsage : undefined;
+    try {
+      await input.checkOwner();
+    } catch (error) {
+      decision.observation?.end('ownership');
+      throw error;
+    }
+    enforcement?.complete(!input.observationCancelled?.());
+    decision.observation?.end(input.observationCancelled?.() ? 'control' : undefined);
+    const version = await storage(() => input.settle(reservation, usage));
+    const accounting = await storage(() => reconcile(target));
+    if (!accounting.ok || accounting.state !== 'dispatched' ||
+        accounting.evidence.leaseId !== reservation.leaseId || accounting.evidence.attemptId !== intent.attemptId ||
+        accounting.evidence.disposition !== (usage ? 'actual' : 'conservative')) throw new Error('LEDGER_SETTLEMENT_UNVERIFIED');
+    await input.checkOwner();
+    const classification = classifyRetryDecision(failure);
+    const outcome = response ? 'success' : failure instanceof ProviderRateLimitError ? 'retryable_failure'
+      : failure instanceof ProviderError && classification.decision === 'permanent' &&
+        failure.statusCode !== undefined ? 'permanent_failure' : undefined;
+    if (!outcome) {
+      const uncertain = await storage(() => ledger.markUncertainAttempt({ ...target, errorCode: 'PROVIDER_OUTCOME_UNKNOWN' }));
+      if (!confirmed(uncertain, 'uncertain')) throw new Error('LEDGER_FINALIZATION_UNRESOLVED');
+      throw new Error('PROVIDER_OUTCOME_UNKNOWN');
+    }
+    const final = await storage(() => ledger.settleAttempt({ ...target, outcome,
+      ...(usage ? { usage: { tokensIn: usage.inputTokens, tokensOut: usage.outputTokens } } : {}) }));
+    if (!confirmed(final, 'settled')) throw new Error('LEDGER_FINALIZATION_UNRESOLVED');
+    if (!response) {
+      if (outcome === 'retryable_failure' && !usage) throw new Error('LEDGER_ACTUAL_USAGE_REQUIRED');
+      if (select) {
+        // The provider body may contain sensitive data. Preserve only retry classification and delay.
+        if (failure instanceof ProviderRateLimitError)
+          throw new ProviderRateLimitError(decision.providerType, 'PROVIDER_RATE_LIMITED', failure.retryAfterMs);
+        throw new Error('PROVIDER_PERMANENT_REJECTION');
+      }
+      throw failure;
+    }
+    return { response, budgetVersion: version };
+  } finally {
+    enforcement?.complete(false);
   }
-  return { response, budgetVersion: version };
 }

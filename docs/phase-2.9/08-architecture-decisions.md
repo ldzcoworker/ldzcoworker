@@ -360,3 +360,35 @@ The API creates a random UUID v4 with each accepted config image. Updates compar
 ## Passive health observation in pinned v2
 
 Bind observation to the selected adapter image, establish provenance at actual transport, and publish only after the existing ownership check. A bounded process-local recorder has no admission or accounting authority. Future enforcement starts fresh. See the [passive observation contract](p29-5-3c-2-passive-observation-contract.md).
+
+## P29-5.3c.3-R1 primitive amendment
+
+H06/H16 reject an occupied subject during clock failure. H10/H28/H30 retain HALF_OPEN exclusivity from grant through definitive abandonment or actual finalization. Historical H01–H30 definitions and unrelated dispositions remain intact. Full-worker H30, C10-B and E01–E38 await separate integration review. See the [R1 lifecycle amendment](p29-5-3c-3-r1-ticket-lifecycle-amendment.md).
+
+## R2 admission diagnostics and pre-fetch cancellation
+
+The rejecting R1 branch supplies a fixed cause alongside the existing terminal reason. The nonstreaming adapter checks the effective signal after request preparation, immediately before native fetch. Definitive abandonment belongs to the original continuation. [Contract](p29-5-3c-3-r2-enforcement-handoff.md)
+
+## Explicit worker admission after R2
+
+The explicit pinned-v2 composition gives each protocol instance a fresh local breaker. One decision follows durable preflight and precedes reserve. The original selected transport owns ticket retirement, and existing durable fences govern writes. C10-B reproduced late success after legitimate owner loss. [Implementation evidence](p29-5-3c-3-enforcement-implementation-report.md)
+
+
+## 4 December 2026 — HTTP attempt timer remediation
+
+The verified R1 build retires each nonstreaming attempt deadline before retry backoff and preserves the header and actual settlement boundaries. The original 5.3d stop remains historical evidence. Full 5.3d verification awaits review of the new protected adapter hashes and 1,335-case inventory. PRV-04 final code sign-off remains pending. [R1 results](p29-5-3d-r1-implementation-report.md)
+
+
+## 4 December 2026 — Final verification of the timer-remediated build
+
+P29-5.3d completed code-level verification of the explicitly composed pinned-v2 worker. All 1,335 accepted historical cases and ten new cases passed. The R1 ticket lifecycle, R2 attribution, R1 adapter timer repair and standalone recovery contract remain authoritative. Production activation stays blocked pending operational gates. P29-6 remains an architecture handoff only. [Final sign-off](p29-5-3d-final-reliability-signoff.md)
+
+## Proposed amendment to ADR-002, ADR-004, ADR-007, ADR-010, ADR-011 and ADR-016 — 5 December 2026
+
+**Status: proposed pending architecture review.** Run child work as an ordinary durable Task on agent-execution. Keep a bounded roster on the root Task for lifetime admission. Keep financial transfers on the issuing ExecutionBudget. Commit the parent wait by activating its prepared checkpoint and releasing ownership in one Task CAS. Return the worker slot. Reconcile child creation, publication and ordered join from committed state. Each Task keeps its existing execution and provider fences. The control action has its own replay identity anchored in a confirmed message and slot. Ordinary child effects retain their existing tool receipt and approval checks.
+
+For delegation, leave the orchestration stub unused. Consider its removal in a separate topology decision. The earlier public create endpoint, count-before-create, system-role context injection and child insert as sole commit point are historical proposals. Accepting any marked-tree write requires review of the checkpoint layout, budget bounds and revocation model. [State and consistency](p29-6a-state-machine-and-consistency.md) · [Budget comparison](p29-6a-hierarchical-budget-design.md)
+
+## 5 December 2026 — Delegation foundation and separate authority review
+
+Retain ordinary Tasks and Employee as the Agent. Root depth is zero, depth is capped at three, and five direct children and twenty lifetime descendants include voided slots. The issuer budget owns escrow. The parent wait and ownership release must share one parent Task CAS. Task.activeCheckpoint remains the sole activation pointer. Separate operation identity from immutable request content. Accept a single-child initial runtime, inline results, live attenuated grants and explicit denial of unbounded billing. This gate adds inert optional fields. Future rollout requires proof of authenticated cursors and stop-vs-arm ordering. [Authority counterexample](p29-6b-1-root-authority-counterexample-audit.md)

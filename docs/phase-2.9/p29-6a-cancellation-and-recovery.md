@@ -1,0 +1,19 @@
+# Cancellation, deadline and recovery
+
+**P29-6a · Proposed pending architecture review · 4 December 2026.**
+
+For marked trees resolve cancellation through an authenticated root-level stop CAS, with per-node subtree stop epoch and origin. Root stop includes its own Task status where applicable. The root dispatcher compares tree.rev and path-open for each structural admission/arm. Individual child cancellation stops that child's descendants and returns a cancelled member outcome to a still-live parent. Cancelling a waiting parent suppresses its join. A branch that stopped before a new child could arm creates no executable new work. A previously authorized publication can arrive after cancellation and must fail claim eligibility.
+
+| Observable stage | Durable evidence and repair |
+|---|---|
+| Requested | Root stop record contains actor category, subject node, monotonic epoch and sanitized reason. Current status projection may lag. Repeated requests return the winning epoch. |
+| Observed | Worker checks own Task fence and root/ancestor stop at claim, before every child admission, provider/tool invocation, checkpoint and result publication. Redis cancellation is a wakeup. Sweeper applies bounded descendant projection CAS, then repeats. |
+| Local execution terminated | Existing runtime cancellation reasons include USER_REQUESTED, WORKER_SHUTDOWN, OWNERSHIP_LOST and DEADLINE_EXCEEDED. Preserve distinction between business cancellation, retryable infrastructure and fence loss. Deadline persists as EXECUTION_DEADLINE_EXCEEDED under existing execution policy. Never cascade mere worker shutdown as user cancellation. |
+| Transport/effect finalized | Aborting the outer promise, loss of owner, or client death does not attest actual transport completion. A non-cooperative effect remains uncertain. Keep exact receipt/lease/provider frontier, enforce actual finalization rules and block automatic resend. |
+| Task terminal | Mark cancelled or deadline-failed under generation/state CAS. Fence terminal output; suppress late success after loss. A terminal child may still await financial seal. If a stop raced a remote success, keep original durable facts and withhold unauthorized parent use. |
+| Descendants reconciled | Bounded walk of root roster confirms all descendants stopped or legitimately terminal and all outbox/escrow entries closed or visibly held. Repeated sweeps resume from retained rows. Root business cancellation and financial reconciliation are separate facts. |
+
+Set child deadline to min(root deadline, every ancestor's anchored deadline, target allowed duration from admission, request bound). Refuse an expired or missing required anchor. Retries, joins, queue delay and takeover never restart it. Proposed marked policy disallows the existing explicit extension path once work has fanned out. New shorter limits stop descendants accessibly without rewriting past charges. The wait scanner handles parent/root expiry while no worker owns the task, and deadline checks run even if every child is queued.
+
+Parent crash before pointer activation leaves an inert candidate. After it, scanners finish the committed wait. Child crash before dispatch permits continuation only with the existing positive history/receipt proof; after possible remote effect use provider-ledger recovery or interrupted tool receipt. Preserve session, logical turn, all ordinals, budget generation and lease history. An API crash between any two writes resumes from durable phase, including publication after Redis timeout. Two sweepers compete by exact prior version, losing CAS triggers reread, terminal conflicts hold. The parent generation for new execution comes only from normal Task claim. Disable generic recovery paths that could requeue marked waits, clear holds or rewrite pins. When no safe evidence exists, record a scoped operator hold. Retain the subtree until reconciliation or explicit separately authorized disposition.
+

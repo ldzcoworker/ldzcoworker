@@ -364,3 +364,33 @@ Gate B.4 closes the PRV-03 code reliability milestone. The final regression pass
 ## P29-5.3c.2 checkpoint
 
 Explicit pinned v2 passive observation is complete for the tested composition. The next review covers pre-reservation admission. Full reliability verification remains scheduled for 5.3d. See the [implementation report](p29-5-3c-2-implementation-report.md).
+
+## P29-5.3c.3-R1 primitive amendment
+
+H06/H16 reject an occupied subject during clock failure. H10/H28/H30 retain HALF_OPEN exclusivity from grant through definitive abandonment or actual finalization. Historical H01–H30 definitions and unrelated dispositions remain intact. Full-worker H30, C10-B and E01–E38 await separate integration review. See the [R1 lifecycle amendment](p29-5-3c-3-r1-ticket-lifecycle-amendment.md).
+
+## P29-5.3c.3-R2
+
+Rejection attribution and the pre-fetch guard are verified. Worker enforcing integration awaits separate review. [R2 evidence](p29-5-3c-3-r2-implementation-report.md)
+
+## Internal pinned-v2 admission verified
+
+5.3c.3 completed the internal worker enforcement gate. Full-worker H30-A/B/C and the live C10-B ownership-loss schedule each passed three final runs. The next proposed gate is 5.3d final reliability. [Implementation evidence](p29-5-3c-3-enforcement-implementation-report.md)
+
+
+## 4 December 2026 — HTTP attempt timer remediation
+
+The verified R1 build retires each nonstreaming attempt deadline before retry backoff and preserves the header and actual settlement boundaries. The original 5.3d stop remains historical evidence. Full 5.3d verification awaits review of the new protected adapter hashes and 1,335-case inventory. PRV-04 final code sign-off remains pending. [R1 results](p29-5-3d-r1-implementation-report.md)
+
+
+## 4 December 2026 — Final verification of the timer-remediated build
+
+P29-5.3d completed code-level verification of the explicitly composed pinned-v2 worker. All 1,335 accepted historical cases and ten new cases passed. The R1 ticket lifecycle, R2 attribution, R1 adapter timer repair and standalone recovery contract remain authoritative. Production activation stays blocked pending operational gates. P29-6 remains an architecture handoff only. [Final sign-off](p29-5-3d-final-reliability-signoff.md)
+
+## 5 December 2026 — P29-6a design review
+
+The design increment is complete. The proposed implementation order is inert task hierarchy and identity (6b), admission and escrow (6c), child materialization/publication (6d), suspension and join (6e), cancellation/recovery (6f), runtime action integration (6g) and native reliability verification (6h). No producer may issue a delegation at an intermediate gate. Each gate needs independent authorization, including any change to protected accounting or provider behavior. [Implementation roadmap](p29-6a-implementation-roadmap.md) · [Design sign-off](p29-6a-design-signoff.md)
+
+## 5 December 2026 — Delegation foundation and separate authority review
+
+P29-6b is split. P29-6b.1 supplies the inert hierarchy, validated root roster and replay identity. P29-6b.2 requires independent review of parent issuance, root CAS and stop ordering. 6c owns budget escrow. The production producer gate follows compatible readers, routing, recovery, authorization and accounting. [6b.1 implementation report](p29-6b-1-implementation-report.md)

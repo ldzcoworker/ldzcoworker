@@ -34,3 +34,7 @@
 | H28 | Verified for the health slot. Before-send abandonment immediately permits competition; started trial finalization without evidence requires cooldown. Budget/intent disposition deferred. |
 | H29 | Partial. Local model-storage evidence and status-like errors cannot count as upstream 503. Real DB fault injection deferred. |
 | H30 | Verified locally. Expired started trial keeps its slot until finalization; duplicates ignored; snapshot reads do not claim trials. Real held HTTP pending. |
+
+## P29-5.3c.3-R1 primitive amendment
+
+H06/H16 reject an occupied subject during clock failure. H10/H28/H30 retain HALF_OPEN exclusivity from grant through definitive abandonment or actual finalization. Historical H01–H30 definitions and unrelated dispositions remain intact. Full-worker H30, C10-B and E01–E38 await separate integration review. See the [R1 lifecycle amendment](p29-5-3c-3-r1-ticket-lifecycle-amendment.md).
